@@ -1,10 +1,19 @@
 Package {
     name: "tilewood"
-    version: "1.0.0"
+    version: "1.1.0"
     toolchain: "0.0.28"
     entry: "tilewood.main"
     ffi: Ffi {
         symbols: ["tw_*"]
+        linux: Link {
+            lib_dirs: ["native"]
+            libs: ["twplatform", "gtk-3", "gdk-3", "gdk_pixbuf-2.0", "pango-1.0", "pangocairo-1.0", "cairo", "gio-2.0", "gobject-2.0", "glib-2.0"]
+        }
+        macos: Link {
+            lib_dirs: ["native"]
+            libs: ["twplatform"]
+            frameworks: ["Cocoa", "CoreServices"]
+        }
         windows: Link {
             c_sources: ["windows.c"]
             libs: ["libvcruntime", "user32", "gdi32", "shell32", "ole32", "uuid", "comdlg32", "oleaut32", "oleacc", "shlwapi", "comctl32", "advapi32", "windowscodecs"]

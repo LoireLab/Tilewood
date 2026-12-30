@@ -317,8 +317,16 @@ static void dispatch(MSG *m) {
 
 int tw_init(void) {
     ui_thread=GetCurrentThreadId();
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    scale_dpi=GetDpiForSystem();
+    // Earlier Windows 10 builds don't export these newer DPI entry points.
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    BOOL (WINAPI *awareness)(DPI_AWARENESS_CONTEXT)=(void*)GetProcAddress(user,"SetProcessDpiAwarenessContext");
+    UINT (WINAPI *system_dpi)(void)=(void*)GetProcAddress(user,"GetDpiForSystem");
+    if(!awareness || !awareness(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) SetProcessDPIAware();
+    if(system_dpi) scale_dpi=system_dpi();
+    else {
+        HDC display=GetDC(NULL);
+        if(display){scale_dpi=GetDeviceCaps(display,LOGPIXELSX);ReleaseDC(NULL,display);}
+    }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     WNDCLASSW wc = {0};
     wc.style = CS_DBLCLKS;

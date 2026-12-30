@@ -315,9 +315,10 @@ test "file deltas keep direction, removals and additions" {
 test "reports quote CSV and encode UTF-8 JSON" {
     let t=Tree {dirs:[Folder {path:"=a",items:[Entry{name:"ё.jpg",size:99}]}]}
     apply(mut t,"",Options {})
-    assert export_files(t,0,false).contains("\"'=a\\ё.jpg\",99,0")
+    let expected = join("=a","ё.jpg")
+    assert export_files(t,0,false).contains("\"'$expected\",99,0")
     let records=std.json.decode<Vec<Record>>(export_files(t,0,true)) ?? []
-    assert records.len()==1 && records[0].path=="=a\\ё.jpg" && records[0].bytes==99
+    assert records.len()==1 && records[0].path==expected && records[0].bytes==99
 }
 
 test "tab switching retains folder history and keeps only one active tree" {
@@ -331,4 +332,12 @@ test "tab switching retains folder history and keeps only one active tree" {
         switch_tab(mut a,0,true)
         assert a.tree.dirs.is_empty() && a.tabs.is_empty()
     }
+}
+
+test "Unix roots and case-sensitive paths" {
+    assert join("/","tmp")=="/tmp"
+    assert join("/tmp","ё")=="/tmp/ё"
+    let t = Tree { dirs:[Folder {path:"/"},Folder {path:"/a"},Folder {path:"/A"}] }
+    assert locate(t,"/A")==2
+    assert locate(t,"/a")==1
 }

@@ -1,6 +1,10 @@
 namespace tilewood
 
 fn locate(tree: Tree, path: str) -> u64 {
+    if path.starts_with("/") {
+        for i in 0..tree.dirs.len() { if tree.dirs[i].path==path { return i } }
+        return 0
+    }
     let key = std.text.lower(path)
     for i in 0..tree.dirs.len() {
         if tree.dirs[i].path.len() == key.len() && std.text.lower(tree.dirs[i].path) == key { return i }
@@ -48,7 +52,7 @@ fn disconnect(mut a: App) needs { Win } {
 }
 
 fn load(mut a: App, path: str, whole: bool) needs { Win, Disk, Progress, IO, std.tasks.Tasks, std.sys.Fs } {
-    let target = std.path.normalize_in(.Windows,path)
+    let target = std.path.normalize(path)
     let drive = target.len() >= 3 && target.byte(1) == 58 && target.byte(2) == 92
     let base = if whole && drive { target[0..3].clone() } else { target.clone() }
     remember(mut a)
@@ -211,8 +215,9 @@ fn pointer(mut a: App, tile: Tile, event: i32) -> bool needs { Win } {
     let action = 1i32
     if event == 3 {
         let no = if a.tree.offline || space { "!" } else { "" }
-        let rm = if child > 0 { "!" } else { no.clone() }
-        action = Win.menu(wide("На уровень ниже\tEnter\nНа уровень выше\tBackspace\nК папке файла\nВ корень\tHome\n-\n${no}Показать в Проводнике\n${no}Открыть…\n${no}Свойства…\n${rm}В корзину…\n${no}Свойства папки…"), -1, -1)
+        let rm = if child > 0 || std.path.host_flavor() is .Posix { "!" } else { no.clone() }
+        let files = if std.path.host_flavor() is .Windows { "Проводнике" } else { "менеджере файлов" }
+        action = Win.menu(wide("На уровень ниже\tEnter\nНа уровень выше\tBackspace\nК папке файла\nВ корень\tHome\n-\n${no}Показать в $files\n${no}Открыть…\n${no}Свойства…\n${rm}В корзину…\n${no}Свойства папки…"), -1, -1)
     } else if event == 2 {
         // Single click keeps the selection. Double click or Enter steps down.
         a.pin = .Some(Row { dir:d,index:i })
