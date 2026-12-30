@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Tilewood</string>
+  <key>CFBundleExecutable</key><string>Tilewood</string>
+  <key>CFBundleIdentifier</key><string>io.github.LoireLab.Tilewood</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.1.0</string>
+  <key>CFBundleVersion</key><string>110</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>

@@ -9,7 +9,8 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/native" "$work/dist"
 cp ./*.blood "$work/"
 cp native/{posix.h,fixture.py} "$work/native/"
-tool=$(cd "$(dirname "$(command -v blood)")/.." && pwd)
+tool=$(dirname "$(command -v blood)")
+if [ ! -f "$tool/LICENSE" ]; then tool=$(cd "$tool/.." && pwd); fi
 cp LICENSE README.md preview.png "$tool"/{UNICODE-LICENSE.txt,THIRD-PARTY-NOTICES.md} "$work/dist/"
 cp "$tool/LICENSE" "$work/dist/BLOOD-LICENSE.txt"
 cd "$work"
