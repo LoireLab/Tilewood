@@ -1,150 +1,111 @@
 # Tilewood
 
-Карта диска для Windows и Linux на [Blood](https://github.com/anomalyco/blood) с интерфейсами Win32, GTK 3 и экспериментальным AppKit. Площадь плитки показывает размер файла, цвет — его тип, а рельеф помогает различить вложенные папки. Список справа и карта используют одну выборку.
+**See where your disk space went and what changed since the last scan.** Tilewood is a portable disk usage analyzer for Windows and Linux, inspired by SequoiaView.
 
-[Скачать ZIP](https://github.com/LoireLab/Tilewood/releases/latest) · [Сравнение скорости](#скорость) · [Лицензия MIT](LICENSE)
+[Download for Windows or Linux](https://github.com/LoireLab/Tilewood/releases/latest) · [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [Build from source](#build-from-source) · [Русская инструкция](README.ru.md)
 
-![Карта тестовой папки с видео, изображениями и архивами](preview.png)
+> The interface is currently in Russian. Press **Ctrl+O** to open a folder. The [control guide](#quick-start) translates the main buttons.
 
-## Выбор сборки
+![Tilewood on Windows showing a sample Studio folder. Forest.mp4 is the largest file at 245 MiB.](preview.png)
 
-Готовые архивы находятся в [Releases](https://github.com/LoireLab/Tilewood/releases). Возможность сборки конкретного порта и его проверка на реальной системе отмечаются в описании каждого выпуска.
+Each tile is a file. Its area shows its size, its color shows its type, and the shading groups files into folders. In this sample, four audio and video files take up 474 MiB, almost half the folder.
 
-| Платформа | Как запустить и что учитывать |
-| --- | --- |
-| Windows 10 / 11 x64 | Распакуйте ZIP, запустите `Tilewood.exe`. Базовая тестовая система — Windows 10 Pro 22H2, 19045. Для DPI есть резервный режим на старых сборках. |
-| Windows 11 ARM64 | Тот же x64 EXE через [эмуляцию Windows](https://learn.microsoft.com/windows/arm/apps-on-arm-x86-emulation). Отдельной нативной ARM64-сборки для Windows нет. |
-| Windows Server | Нужен [Desktop Experience](https://learn.microsoft.com/en-us/windows-server/get-started/install-options-server-core-desktop-experience). Server Core не поддерживается. |
-| Linux x86_64 или ARM64 | Распакуйте соответствующий tar.gz в отдельную папку и запустите `./Tilewood`. Требуются графическая сессия, glibc и системный GTK 3. База локальной сборки — Debian 12. |
-| macOS на Apple Silicon | Экспериментальный порт на AppKit, целевая среда сборки macOS 15. У локальной подписи нет Developer ID и нотариального заверения. Для Intel Mac готовой сборки нет. |
+## What changed?
 
-Выпуски Home, Pro, Education, Enterprise, LTSC и N отдельно не сертифицированы. Важны архитектура, версии системных библиотек, наличие графической оболочки и правила запуска программ. Windows x86, Windows 10 ARM и [S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/windows-10-and-windows-11-in-s-mode-faq) для этого EXE не подходят.
+The Studio folder grew by **48 MiB** even though `Archive.zip` got **123 MiB smaller**. Compare two scans and you can see why. `Forest.mp4` grew by 95 MiB and a new `Export.zip` added another 76 MiB.
 
-### Различия портов
+![Comparison of two Studio scans in dark mode. Green shows the smaller archive, red the larger video, blue the new export and gray the unchanged files.](docs/compare.png)
 
-Логика карты, поиска, снимков и дубликатов общая. На Unix подсчёт выделенного места использует блоки файловой системы, уникальность определяется по устройству и inode. Символические ссылки, специальные файлы, имена вне UTF-8 и переходы на другое устройство при обходе пропускаются. Для другого тома выберите его корень отдельно. У файлов без даты создания выборка за неделю может быть неполной.
+To try this, press **Ctrl+S** to save an XML snapshot outside the folder. Later, press **F5** to rescan, then choose **Сравнить** and open the earlier snapshot. Use logical sizes and the same filters both times. Tilewood matches full paths, so a rename appears as a removal and an addition.
 
-В портах Linux и macOS отключено перемещение файлов в корзину. Интеграция с Проводником, USN и UI Automation относятся к Windows. GTK отслеживает события только в выбранной исходной папке. После изменения вложенных папок нажмите F5. В macOS FSEvents запрашивает полный пересчёт дерева. На Mac используйте ⌘ для сочетаний с буквами. Профиль Mac находится в `~/Library/Application Support/Tilewood`, на Linux — в `Tilewood.data` рядом с бинарным файлом.
+## Downloads
 
-## Начало работы в Windows
+Extract the [release archive](https://github.com/LoireLab/Tilewood/releases/latest) to a writable folder. No installer or compiler is required.
 
-Распакуйте ZIP в доступную для записи папку и запустите `Tilewood.exe`. Установщика, фоновой службы и обязательной регистрации нет. Компилятор и отдельный пакет Visual C++ для запуска этой сборки не требуются. Проверено на Windows 10 Pro 22H2, сборка 19045. Windows 11 и ранние выпуски Windows 10 отдельно не тестировались.
+| Platform | Run | Tested with v1.1.0 |
+| --- | --- | --- |
+| Windows x64 | `Tilewood.exe` | Windows 10 Pro 22H2, build 19045. The executable is unsigned. |
+| Linux x86_64 | `./Tilewood` | Debian 12 in Docker |
+| Linux ARM64 | `./Tilewood` | Debian 12 under emulation |
 
-1. Откройте папку или диск через **Ctrl+O**. По умолчанию сканируется выбранная папка. В настройках можно выбрать весь диск и сразу перейти к нужной папке.
-2. Наведите указатель на плитку. Строка состояния покажет путь и долю файла в текущей карте и на диске.
-3. Дважды щёлкните по плитке, чтобы перейти на уровень глубже. Через правую кнопку можно сразу попасть в папку файла или выделить файл в Проводнике.
+**Windows.** Windows 11 x64 is a target, but hasn't been tested here. Windows 11 on Arm would use [x64 emulation](https://learn.microsoft.com/windows/arm/apps-on-arm-x86-emulation). Server would require Desktop Experience. Individual editions and older Windows 10 builds are unverified. This binary doesn't support 32-bit Windows, Windows 10 on Arm, S mode or Server Core.
 
-| Клавиши | Действие |
-| --- | --- |
-| Ctrl+L | Ввод пути с автодополнением, недавние папки и диски |
-| Ctrl+F | Поиск по части имени без учёта регистра |
-| F3 | Маски, размеры и даты |
-| F4 | Карта, сортировка, область сканирования и параметры запуска |
-| F5 | Повторный обход исходной папки |
-| Стрелки, Enter | Перемещение указателя, переход на уровень глубже |
-| Backspace, Home | Подняться на уровень, вернуться в корень сканирования |
-| Ctrl+S, Ctrl+P | Сохранить видимое дерево в XML, отправить карту на печать |
-| Esc | Отменить обход, закрыть диалог, очистить активный поиск или подняться на уровень |
-| Ctrl+T, Ctrl+Tab, Ctrl+W | Новая вкладка, следующая вкладка, закрыть текущую |
-| Alt+←, Alt+→ | Назад и вперёд. Работают и боковые кнопки мыши |
-| Ctrl+C | Копировать закреплённый путь или текущую папку |
-| Tab, Shift+Tab, пробел | Переход по кнопкам и строкам списка, выбор |
-| Page Up, Page Down | Прокрутить список |
+**Linux.** Requires a graphical session, GTK 3 and glibc 2.34 or later. The scanner skips symbolic links, special files, non-UTF-8 names and other devices. Scan each volume separately. GTK watches only the selected directory. Press **F5** after changes in subfolders. Moving files to the trash is disabled.
 
-Перетащите папку, XML или TRE в окно. Нажмите сегмент пути для перехода, стрелку возле него для выбора подпапки, звезду для избранного. Кнопка **•••** открывает системную, светлую и тёмную темы, настройки истории и наблюдения. Основное окно учитывает масштаб монитора и контрастный режим Windows. Кнопки и видимые строки списка доступны через UI Automation. Сама карта рисуется на холсте, у отдельных плиток нет собственного провайдера UIA.
+**macOS.** The experimental AppKit port targets Apple Silicon. No verified macOS build is available for v1.1.0.
 
-Колесо прокручивает список. Ctrl с колесом меняет уровень папки под указателем. Знак плюс раскрывает папку, один щелчок закрепляет объект, двойной открывает папку или переходит к каталогу файла. Правый щелчок открывает действия. Потяните разделитель между картой и списком, чтобы изменить ширину. Для нескольких независимых окон запустите EXE повторно.
+## Quick start
 
-## Анализ без повторного обхода
+1. Press **Ctrl+O** (**Открыть**) and pick a drive or folder. Hover over a tile to see its path. Double-click to go deeper, press **Backspace** to go up or **Home** to return to the root.
+2. Press **Ctrl+F** to search by name, or **F3** to filter by pattern, size and date. Try `*.png;*.jpg` with a minimum size of `5M`. Search, filters and rankings reuse the scan in memory.
+3. Choose **Подборки** for the largest files, old files, empty folders or a breakdown by extension. Check the skipped count before treating a folder as empty.
 
-- **Легенда** показывает размер и долю каждого типа в текущей выборке. Наведение подсвечивает плитки, щелчок закрепляет подсветку, двойной щелчок фильтрует, Ctrl со щелчком добавляет или убирает тип. Правый щелчок открывает расширения категории. Щелчок по расширению оставляет только его. Сброс доступен в меню «Фильтры». Категории стандартные даже при собственной палитре.
-- **Подборки** строятся в памяти в пределах текущей папки и действующих фильтров. Доступны 100 крупнейших файлов и папок, файлы больше 1 ГиБ, без изменений более 365 дней, созданные за неделю от 100 МиБ, пустые папки, 100 папок по числу файлов и расширения. Пустота определяется по результату перечисления. При пропусках проверьте содержимое в Проводнике.
-- **Сравнить** принимает предыдущий снимок той же папки. Изменения логических размеров сопоставляются по полному пути. Переименование считается удалением и добавлением. Площадь красных и зелёных плиток равна величине прироста или убыли, синих — размеру новых файлов. Серый блок объединяет прежний объём файлов без изменений. Его можно скрыть через **•••** перед сравнением. Снимки разных выборок могут давать мнимые изменения.
+| Button | What it does | Shortcut |
+| --- | --- | --- |
+| Открыть | Open a folder or enter a path | Ctrl+O / Ctrl+L |
+| Карта | Return to the treemap | |
+| Поиск | Search names | Ctrl+F |
+| Фильтры | Filter by name, size or date | F3 |
+| Вид | Change layout, shading, colors and sorting | F4 |
+| Файл | Save a snapshot or export data and images | Ctrl+S saves XML |
+| Сравнить | Compare with an earlier snapshot | |
+| Размер | Switch between logical, allocated and unique allocated space | |
+| Дубликаты | Check the current selection for identical files | Esc cancels |
 
-## Дополнительное чтение диска
+### Extra disk reads
 
-- **Размер** переключает логический размер, объём выделения из FILE_STANDARD_INFO и выделение с учётом каждого идентификатора файла один раз. Дополнительный проход за метаданными запускается по требованию. Первое обнаруженное имя жёсткой ссылки получает весь объём в уникальном режиме. Неизмеренные объекты не добавляют байты. Это оценка без служебных расходов файловой системы и дедупликации блоков.
-- **Дубликаты** проверяют непустые файлы текущей выборки. После группировки по длине исключаются повторные идентификаторы, сверяются начало и конец, затем всё содержимое побайтно. Номер обозначает группу совпадений. Оценка лишнего места учитывает выделение копий с одной ссылкой. Программа ничего не удаляет автоматически. На большом диске проверка может занять продолжительное время. Esc отменяет её.
-- **Обновлять при изменениях** в меню **•••** включает наблюдение за активным деревом. Если изменились файлы одной папки, перечитывается только она и пересчитываются итоги в памяти. Изменение структуры каталогов, несколько затронутых путей или переполнение буфера требуют полного обновления. Для корня тома при доступе к журналу USN есть дополнительная проверка записей без создания журнала или запроса повышения прав. Обычное наблюдение использует ReadDirectoryChangesW. При переключении вкладки наблюдение завершается, при обновлении восстанавливается логический размер. Неактивные деревья обновляются вручную через F5.
+A normal scan uses logical sizes. **Размер** can request allocation metadata and count each hard-linked file once. Unique allocation is an estimate. It excludes filesystem overhead and doesn't account for shared blocks.
 
-## Фильтры и вид
+**Дубликаты** groups nonempty files by size, skips repeated hard links, checks both ends and then compares the remaining candidates byte for byte. This can take much longer than the initial scan. Tilewood never removes duplicates automatically.
 
-- **Фильтры.** Например, включите `*.png;*.jpg`, исключите `thumb*`, задайте нижнюю границу `5M`. Звёздочка заменяет любое число символов, вопросительный знак — ровно один. Границы размеров и дат включительные. Размер вводится в байтах или с суффиксом K, M, G по основанию 1024. Нулевая верхняя граница снимает ограничение. Даты вводятся в формате ГГГГ-ММ-ДД по местному времени. Доступны создание, изменение и последний доступ. Группы условий и весь фильтр можно отключать без потери настроек. Быстрый поиск применяется дополнительно.
-- **Вид.** Рельефные квадраты, рельефные полосы и плоские полосы. Настраиваются направление первого деления полос, высота, масштаб рельефа, глубина до 128 уровней, скрытые объекты, сортировка по размеру, имени и трём датам в обоих направлениях. Золотая плитка обозначает свёрнутую папку. Свободное место можно показать в корне локального диска при отключённых фильтрах и пустом поиске.
-- **Выделение.** Можно выделять файл отдельно, с папкой верхнего уровня, непосредственной папкой или всей цепочкой. Цвета контуров и показ размера в подсказке меняются в меню «Вид».
-- **Цвета.** В меню «Вид» выберите цвет расширения через палитру или отредактируйте список целиком. В файле COL на каждой строке записаны расширение и три компонента RGB через пробелы, например `PNG 70 214 191`. Чтобы удалить правило, сотрите строку. Можно отключить схему или вернуть стандартные цвета.
+### Snapshots and privacy
 
-## Снимки и файлы
+Open saved scans offline, export file lists to CSV or JSON, or save the map as PNG or BMP. XML and TRE imports support a subset of the original formats in UTF-8 up to 512 MiB. Empty files count toward the live total but have no area and are omitted from snapshots. **Snapshots and exports can include private paths.** Review them before sharing.
 
-Через «Файл» можно сохранить текущую выборку в XML или TRE, открыть снимок, экспортировать список файлов в CSV или JSON, карту в PNG или BMP, напечатать её или посмотреть свойства. Для поддерева сначала перейдите в его папку. Снимки содержат имена и пути. Проверьте их перед передачей другим людям.
+On Windows and Linux, settings, favorites and recent paths live in `Tilewood.data/settings.json` beside the executable. Set `TILEWOOD_EPHEMERAL=1` to bypass the local profile. Scan history is opt-in.
+
+On Windows you can also pass a path or a snapshot on the command line. Explorer integration is optional. Run `.\Explorer.ps1 Enable` for the current user or `.\Explorer.ps1 Disable` to remove it.
 
 ```powershell
 .\Tilewood.exe "D:\Studio"
-.\Tilewood.exe -d D:\
 .\Tilewood.exe -f "D:\Reports\studio.xml"
 ```
 
-- Входные снимки — UTF-8 до 512 МиБ. Реализовано подмножество форматов с элементами `node` и `leaf`, двойными кавычками, размером и датами. Поддерживаются собственные файлы и базовая структура из описания SequoiaView. Полная совместимость с историческими вариантами, кодировками и локальными форматами дат не проверена. Фильтры Tilewood хранятся в JSON.
-- У снимков нет доступа к операциям над файлами. На живой карте меню позволяет открыть объект в связанной программе, показать свойства или отправить отдельный файл в корзину. Проверяйте путь перед подтверждением. Для корзины требуются локальный фиксированный диск, обычный файл, короткий путь, совпадение даты изменения и размера. Команды удаления папок нет.
-- По умолчанию размеры логические. Пустые файлы входят в счётчик, но не занимают площадь и не попадают в дерево XML или TRE. Снимок XML или TRE сохраняет текущие отображаемые размеры. Для сравнения выбирайте логический режим. CSV и JSON содержат путь, отображаемые байты и время изменения в единицах Windows FILETIME. Пропуски включают ошибки доступа, неподдерживаемые имена и точки повторной обработки внутри дерева. Диск может измениться во время обхода.
+## Benchmarks
 
-## Переносимость и приватность
+A warm-cache NTFS scan on Windows 10 Pro 22H2 with a Ryzen 7 7800X3D counted **1,077,052 files** and skipped 44 entries. Four paired runs alternated version order. Counts and tree digests matched across all eight runs.
 
-Окно, параметры, фильтры, избранное и недавние пути сохраняются в `Tilewood.data/settings.json` рядом с EXE. Восстановление последней папки включается в F4. Переменная окружения `TILEWOOD_EPHEMERAL=1` отключает чтение и запись локального профиля.
+| Median elapsed time | v1.0.0 | v1.1.0 |
+| --- | ---: | ---: |
+| Scan only | 1.502 s | 1.448 s |
+| Scan, filter and render an 814 × 499 map | 1.584 s | 1.519 s |
 
-История снимков по умолчанию выключена. Можно задать 1–10 слотов по 512 МиБ каждый. При завершении программы сохраняется активное локальное дерево, включая пути и даты до фильтрации. При повторном открытии того же корня сначала отображается снимок с датой, затем в фоне строится актуальная карта. Esc сохраняет прежнее представление. Слот перезаписывается по кругу. Уменьшение числа слотов или отключение истории не стирает старые файлы. Закройте программу и удалите `history-*.tw` из папки данных для очистки. Несколько экземпляров используют один профиль, последняя запись побеждает. Не распространяйте папку данных вместе с архивом.
+These timings exclude startup, allocation checks and duplicate detection. Four pairs on one machine are a small sample. Cold disks, other filesystems and different directory structures can give very different results.
 
-Интеграция с Проводником необязательна. Из распакованной папки выполните `.\Explorer.ps1 Enable` для добавления команды в меню папок и дисков текущего пользователя. Перед переносом или удалением EXE выполните `.\Explorer.ps1 Disable`. Это единственная функция комплекта, регистрирующая команды в HKCU. Сам EXE эти команды не устанавливает.
+To compare your checkout with v1.0.0, fetch the Git tags and run `.\benchmark.ps1 -Path "D:\Studio" -Runs 4` on a stable directory.
 
-## Скорость
+## Build from source
 
-Tilewood читает независимые папки параллельно через пул Blood. Результаты объединяются в порядке обхода. Размеры и три даты берутся из одного перечисления Win32. Категория определяется по расширению без чтения содержимого. Дерево хранится в памяти. Отмена проверяется между пакетами папок, поэтому медленный каталог или сетевое хранилище могут задержать ответ.
+Tilewood uses [Blood](https://github.com/anomalyco/blood) for shared logic and native platform code for Win32, GTK 3 and AppKit. Add the `bin` directory from [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) to your PATH. Run these commands from the repository root.
 
-На одном Windows x64 ПК с Ryzen 7 7800X3D и NTFS получены следующие результаты. В таблице время обхода в мс, кеш прогрет. Порядок двух сборок чередовался после одной прогревочной пары. p95 взят методом ближайшего ранга и для таких коротких серий равен максимуму.
-
-| Файлов | Пар | Медиана 0.1.0 | Медиана 0.2.0 | p95 0.1.0 | p95 0.2.0 | Ускорение |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ≈1,08 млн | 8 | 4 574 | 1 442 | 4 894 | 1 476 | 3,17× |
-| ≈126 тыс. | 6 | 482 | 147 | 500 | 174 | 3,27× |
-
-В каждой серии совпали контрольная сумма путей, имён, размеров и связей дерева, число файлов, байты и пропуски. На большей выборке медиана суммарного времени обхода, фильтрации и построения карты 814 × 499 составила 4,63 с и 1,51 с соответственно. Запуск процесса и вывод окна в замер не входят. На холодном кеше, HDD и сетевых дисках результаты могут отличаться.
-
-### Проверка версии 1.0.0 на Windows 10
-
-| Выборка | Пар | Медиана обхода 0.2.0 | Медиана обхода 1.0.0 | Обход, фильтр и карта 0.2.0 → 1.0.0 |
-| --- | ---: | ---: | ---: | ---: |
-| 1 077 052 файла | 8 | 1 425,8 мс | 1 412,9 мс | 1 490,7 → 1 486,9 мс |
-| 126 147 файлов | 6 | 96,5 мс | 95,3 мс | 105,5 → 104,4 мс |
-
-Методика та же, базовая версия 0.2.0. Контрольные суммы и счётчики совпали. В отдельной серии из шести пар на большой выборке от запуска EXE до первых пикселей карты прошло по 1 608 мс в обеих версиях по медиане. Окно 1180 × 760, опрос через PrintWindow с интервалом около 20 мс. Рабочий набор процесса на момент показа вырос примерно с 273 до 284 МиБ. Эти измерения относятся к обычному сканированию без сохранения истории, наблюдения и дополнительных анализов. Различия малы по сравнению с разбросом результатов.
-
-## Сборка и проверка
-
-### Linux и macOS
-
-Добавьте в PATH [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) из официального архива, оставив рядом лицензии и std-store. На Linux нужны Clang 16+, LLD, C-компилятор, pkg-config, заголовки GTK 3, Python 3, Xvfb и xauth. На macOS нужны Apple Silicon, Xcode Command Line Tools и Python 3. В корне репозитория выполните `bash native/build.sh`. Скрипт собирает статическую библиотеку платформы во временной папке, выполняет тесты, запускает приложение на контрольном дереве и создаёт архив. Опубликованные сборки не требуют компилятора.
-
-[GitHub Actions](https://github.com/LoireLab/Tilewood/actions/workflows/desktop.yml) проверяет контрольную сумму компилятора и готовит отдельные артефакты по платформам. Статус очереди не означает, что тесты прошли.
-
-### Windows
-
-Нужны Windows x64, [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), инструменты C++ Visual Studio и Windows SDK. Добавьте каталог `bin` компилятора в PATH. В корне проекта запустите PowerShell 7.
+**Windows x64** requires PowerShell 7, Visual Studio C++ tools and the Windows SDK. Windows support in Blood is experimental.
 
 ```powershell
 $env:BLOOD_CPU = "generic"
-blood check
-blood lint
-blood test
-blood test --release
-blood build --release -o Tilewood.exe
+.\build.ps1 -Output .\Tilewood.exe
+.\smoke.ps1
 ```
 
-Полная проверка и сборка в новый файл выполняется через `./build.ps1 -Output .\Tilewood.exe`. Опциональный `-Thumbprint` использует сертификат текущего пользователя и signtool из Windows SDK. Без параметра EXE не подписан. Для интеграционного теста NTFS, жёстких ссылок, кеша и PNG запустите `./smoke.ps1`.
+**Linux** requires Clang 16 or newer, LLD, a C compiler, pkg-config, GTK 3 development headers, Python 3, Xvfb and xauth. For the experimental **macOS** build, use Apple Silicon, macOS 15, Xcode Command Line Tools and Python 3.
 
-Для сравнения версий нужен Git с тегом `v1.0.0` или явный `-Baseline v0.2.0` / `-Baseline v0.1.0`. Выберите стабильное дерево без параллельных записей. Скрипт собирает обе версии во временной папке и возвращает замеры в микросекундах. Если контрольная сумма меняется, проверьте состав папки и повторите серию.
-
-```powershell
-.\benchmark.ps1 -Path "D:\Studio" -Runs 8 | Format-Table
+```sh
+bash native/build.sh
 ```
 
-Tilewood — независимая реализация по публикациям [Squarified Treemaps](https://vanwijk.win.tue.nl/stm.pdf) и [Cushion Treemaps](https://vanwijk.win.tue.nl/ctm.pdf). Код и ресурсы SequoiaView в проект не входят. Поддержка Windows в Blood экспериментальная.
+See the [desktop workflow](https://github.com/LoireLab/Tilewood/actions/workflows/desktop.yml) for the build and test steps on each platform.
+
+## Origins and license
+
+Tilewood is an independent implementation inspired by SequoiaView and the papers [Squarified Treemaps](https://vanwijk.win.tue.nl/stm.pdf) and [Cushion Treemaps](https://vanwijk.win.tue.nl/ctm.pdf). It includes no SequoiaView code or assets.
+
+[MIT License](LICENSE)
