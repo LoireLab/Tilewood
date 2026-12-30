@@ -1,0 +1,154 @@
+namespace tilewood
+
+fn load(mut a: App, path: str) needs { Disk, Win } {
+    Win.busy(1)
+    defer Win.busy(0)
+    let w = 0i32
+    let h = 0i32
+    Win.begin(mut w, mut h)
+    label(0, h / 2 - 54, w, 44, "Сканирование    •    Esc для отмены", 0x63e1c4, 10)
+    label(30, h / 2, w - 60, 40, path, 0xcbdaf0, 24)
+    Win.present()
+    let t = scan(path)
+    if t.cancelled {
+        a.message = "Сканирование отменено"
+    } else if t.failed {
+        a.message = "Не удалось прочитать папку  ·  $path"
+    } else {
+        filter(mut t, a.query, a.minimum)
+        a.tree = move t
+        a.current = 0
+        a.scroll = 0
+    }
+}
+
+fn hit(a: App, x: i32, y: i32) -> Option<Tile> {
+    if a.tree.dirs.is_empty() { return .None }
+    if x >= a.width - 312 && x < a.width - 22 && y >= 180 {
+        let row = ((y - 180) / 42).to_u64()
+        let k = row + a.scroll
+        if row < rows(a) && k < a.tree.dirs[a.current].items.len() && a.tree.dirs[a.current].items[k].visible > 0 {
+            let r = Rect { x: a.width - 312, y: 180 + row.to_i32() * 42, w: 290, h: 42 }
+            return .Some(Tile { rect: r, dir: a.current, index: k })
+        }
+    }
+    if x >= 22 && y >= 136 && x < a.width - 328 && y < a.height - 86 {
+        for tile in a.chart.tiles {
+            if tile.rect.contains(x - 22, y - 136) {
+                let r = tile.rect
+                r.x += 22
+                r.y += 136
+                return .Some(Tile { rect: r, dir: tile.dir, index: tile.index })
+            }
+        }
+    }
+    .None
+}
+
+fn pointer(mut a: App, tile: Tile, event: i32) -> bool needs { Win } {
+    let d = tile.dir
+    let i = tile.index
+    let child = a.tree.dirs[d].items[i].child
+    let path = join(a.tree.dirs[d].path, a.tree.dirs[d].items[i].name)
+    if event == 4 {
+        let desc = "${human(a.tree.dirs[d].items[i].visible)}    ·    $path"
+        let r = tile.rect
+        Win.hover(r.x, r.y, r.w, r.h, std.sys.utf8_to_utf16_nul(desc))
+        return false
+    }
+    if event == 3 || (child == 0 && d == a.current) {
+        if Win.reveal(std.sys.utf8_to_utf16_nul(path)) == 0 {
+            a.message = "Проводник не смог показать файл или папку"
+            hint(a)
+        }
+        return false
+    }
+    a.current = if child > 0 { child } else { d }
+    a.scroll = 0
+    true
+}
+
+fn interact(mut a: App, event: i32, x: i32, y: i32) -> bool needs { Win, Disk } {
+    let click = event == 2
+    let top = click && y >= 16 && y < 52
+    let empty = a.tree.dirs.is_empty()
+    if event != 4 { a.message = "" }
+    if event == 1 { return true }
+    if event == 9 || (top && x >= 184 && x < 334) ||
+        (empty && click && x >= a.width / 2 - 100 && x < a.width / 2 + 100 && y >= a.height / 2 + 36 && y < a.height / 2 + 78) {
+        let buf = Vec.filled<u16>(32768, 0)
+        let n = Win.pick(mut buf)
+        if n > 0 {
+            let path = std.sys.utf16_slice_to_utf8(buf.view_of()[0..n.to_u64()]) ?? ""
+            if !path.is_empty() { load(mut a, path) }
+        }
+        return true
+    }
+    if event == 7 || (top && x >= 449 && x < 577) {
+        if event == 7 {
+            let buf = Vec.filled<u16>(256, 0)
+            let n = Win.query(mut buf)
+            a.query = std.sys.utf16_slice_to_utf8(buf.view_of()[0..n.to_u64()]) ?? ""
+        } else {
+            a.minimum = match a.minimum {
+                0 => 1048576,
+                1048576 => 104857600,
+                104857600 => 1073741824,
+                _ => 0,
+            }
+        }
+        filter(mut a.tree, a.query, a.minimum)
+        a.scroll = 0
+        return true
+    }
+    if empty { return false }
+    if event == 10 || (top && x >= 344 && x < 439) {
+        let path = a.tree.dirs[0].path.clone()
+        load(mut a, path)
+        return true
+    }
+    if event == 8 || (click && x >= 22 && x < 98 && y >= 86 && y < 118) {
+        a.current = a.tree.dirs[a.current].parent
+        a.scroll = 0
+        return true
+    }
+    if event == 5 || event == 6 {
+        if event == 5 {
+            a.scroll -= std.num.min(a.scroll, 3)
+        } else {
+            for _ in 0..3 {
+                let next = a.scroll + rows(a)
+                if next >= a.tree.dirs[a.current].items.len() || a.tree.dirs[a.current].items[next].visible == 0 { break }
+                a.scroll += 1
+            }
+        }
+        draw(mut a, false)
+        hint(a)
+        return false
+    }
+    if hit(a, x, y) is .Some(tile) { return pointer(mut a, tile, event) }
+    hint(a)
+    false
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    provide { Win, Disk } {
+        if Win.init() == 0 { return 1 }
+        let a = App {}
+        let args = std.os.args()
+        if args.len() > 0 && !args[0].is_empty() { load(mut a, args[0]) }
+        draw(mut a, true)
+        hint(a)
+        loop {
+            let x = 0i32
+            let y = 0i32
+            let event = Win.poll(mut x, mut y)
+            if event == 0 { break }
+            if interact(mut a, event, x, y) {
+                draw(mut a, true)
+                hint(a)
+            }
+        }
+        0
+    }
+}

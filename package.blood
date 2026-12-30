@@ -1,0 +1,14 @@
+Package {
+    name: "tilewood"
+    version: "0.1.0"
+    toolchain: "0.0.28"
+    entry: "tilewood.main"
+    ffi: Ffi {
+        symbols: ["tw_*"]
+        windows: Link {
+            c_sources: ["windows.c"]
+            libs: ["user32", "gdi32", "shell32", "ole32", "uuid"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

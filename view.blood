@@ -1,0 +1,144 @@
+namespace tilewood
+
+extern service Win {
+    fn init() -> i32 = "tw_init"
+    fn poll(mut x: i32, mut y: i32) -> i32 = "tw_poll"
+    fn begin(mut w: i32, mut h: i32) = "tw_begin"
+    fn present() = "tw_present"
+    fn box(x: i32, y: i32, w: i32, h: i32, color: u32) = "tw_box"
+    fn text(x: i32, y: i32, w: i32, h: i32, @ptr s: [u16], color: u32, style: i32) = "tw_text"
+    fn image(pixels: [u32], w: i32, h: i32) = "tw_image"
+    fn hover(x: i32, y: i32, w: i32, h: i32, @ptr s: [u16]) = "tw_hover"
+    fn busy(value: i32) = "tw_busy"
+    fn pick(mut buf: [u16]) -> i32 = "tw_pick"
+    fn query(mut buf: [u16]) -> i32 = "tw_query"
+    fn reveal(@ptr path: [u16]) -> i32 = "tw_reveal"
+}
+
+struct App {
+    tree: Tree = Tree {}
+    current: u64 = 0
+    scroll: u64 = 0
+    width: i32 = 0
+    height: i32 = 0
+    chart: Chart = Chart { pixels: [], width: 0 }
+    query: str = ""
+    minimum: u64 = 0
+    message: str = ""
+}
+
+fn human(n: u64) -> str {
+    let units = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ", "ПиБ", "ЭиБ"]
+    if n < 1024 { return "$n Б" }
+    let unit = 1u64
+    let i = 0u64
+    while n / unit >= 1024 {
+        unit *= 1024
+        i += 1
+    }
+    let tenths = std.f64.round(n.to_f64() / unit.to_f64() * 10.0).to_u64()
+    "${tenths / 10},${tenths % 10} ${units[i]}"
+}
+
+fn label(x: i32, y: i32, w: i32, h: i32, s: str, color: u32, style: i32) needs { Win } {
+    Win.text(x, y, w, h, std.sys.utf8_to_utf16_nul(s), color, style)
+}
+
+fn rows(a: App) -> u64 { ((a.height - 270) / 42).to_u64() }
+
+fn draw_list(a: App, folder: Folder) needs { Win } {
+    let x = a.width - 312
+    Win.box(x, 136, 290, a.height - 222, 0x151f2f)
+    label(x + 14, 138, 170, 40, "Содержимое папки", 0xf5f8ff, 1)
+    label(x + 184, 138, 92, 40, "Размер ↓", 0x99b1ce, 7)
+    for i in 0..rows(a) {
+        let k = a.scroll + i
+        if k >= folder.items.len() || folder.items[k].visible == 0 { break }
+        let y = 180 + 42 * i.to_i32()
+        let child = folder.items[k].child
+        let size = folder.items[k].visible
+        let color = if child == 0 { folder.items[k].color } else { 0x66e5cd }
+        let ratio = size.to_f64() / folder.bytes.to_f64()
+        Win.box(x + 14, y + 33, 262, 3, 0x273347)
+        Win.box(x + 14, y + 33, std.num.max(1, (ratio * 262.0).to_i32()), 3, color)
+        if child != 0 {
+            Win.box(x + 14, y + 10, 7, 3, color)
+            Win.box(x + 14, y + 12, 14, 9, color)
+        } else {
+            Win.box(x + 16, y + 11, 9, 9, color)
+        }
+        label(x + 36, y, 143, 30, folder.items[k].name, 0xe2ebfb, 0)
+        label(x + 179, y, 97, 30, human(size), 0xb6c9e0, 4)
+    }
+}
+
+fn draw(mut a: App, rebuild: bool) needs { Win } {
+    let w = 0i32
+    let h = 0i32
+    Win.begin(mut w, mut h)
+    let mw = w - 350
+    let mh = h - 222
+    if rebuild || w != a.width || h != a.height {
+        a.chart = render(a.tree, a.current, mw, mh)
+    }
+    a.width = w
+    a.height = h
+    Win.box(0, 0, w, 68, 0x151f2f)
+    Win.box(22, 20, 14, 28, 0x63e1c4)
+    Win.box(39, 20, 11, 11, 0x958aff)
+    Win.box(39, 34, 11, 14, 0x599fff)
+    label(62, 0, 118, 66, "Tilewood", 0xffffff, 2)
+    Win.box(184, 16, 150, 36, 0x63e1c4)
+    label(184, 16, 150, 36, "Открыть папку", 0x0b2528, 9)
+    Win.box(344, 16, 95, 36, 0x26354a)
+    label(344, 16, 95, 36, "Обновить", 0xe4edf9, 8)
+    Win.box(449, 16, 128, 36, 0x26354a)
+    let size = if a.minimum == 0 { "Все размеры" } else { "≥ ${human(a.minimum)}" }
+    label(449, 16, 128, 36, size, 0xe4edf9, 8)
+    label(w - 300, 16, 55, 36, "Поиск", 0xafc2de, 0)
+    Win.box(w - 244, 16, 222, 36, 0x202d40)
+    Win.box(w - 244, 50, 222, 2, 0x4c6782)
+    if a.tree.dirs.is_empty() {
+        label(0, h / 2 - 65, w, 48, "Что занимает место на диске?", 0xeaf3ff, 10)
+        label(0, h / 2 - 18, w, 34, "Выберите диск или папку, чтобы увидеть карту файлов.", 0xb2c7dd, 8)
+        Win.box(w / 2 - 100, h / 2 + 36, 200, 42, 0x63e1c4)
+        label(w / 2 - 100, h / 2 + 36, 200, 42, "Выбрать папку   Ctrl+O", 0x0b2528, 9)
+    } else {
+        let d = a.current
+        Win.box(22, 86, 76, 32, 0x202d40)
+        label(22, 86, 76, 32, "↑ Вверх", if d == 0 { 0x7488a2 } else { 0x63e1c4 }, 8)
+        label(115, 78, w - 492, 48, a.tree.dirs[d].path, 0xf1f6ff, 17)
+        let stats = "Файлов: ${a.tree.dirs[d].files}    /    ${human(a.tree.dirs[d].bytes)}"
+        label(w - 372, 78, 350, 48, stats, 0x8be9d4, 5)
+        Win.image(a.chart.pixels, mw, mh)
+        for tile in a.chart.tiles {
+            let r = tile.rect
+            if r.w >= 86 && r.h >= 48 {
+                let x = 22 + r.x + 8
+                let y = 136 + r.y + r.h / 2
+                label(x, y - 21, r.w - 16, 22, a.tree.dirs[tile.dir].items[tile.index].name, 0x061423, 9)
+                label(x, y + 1, r.w - 16, 18, human(a.tree.dirs[tile.dir].items[tile.index].visible), 0x0a1c32, 11)
+            }
+        }
+        if a.tree.dirs[d].bytes == 0 {
+            label(22, 136, mw, mh, "Нет файлов ненулевого размера по этим условиям", 0xb2c7dd, 8)
+        }
+        draw_list(a, a.tree.dirs[d])
+    }
+    let names = ["Видео и аудио", "Изображения", "Архивы", "Программы", "Документы", "Прочее"]
+    let types = ["a.mp4", "a.png", "a.zip", "a.exe", "a.pdf", "a"]
+    for i in 0..6u64 {
+        let x = 22 + i.to_i32() * ((w - 44) / 6)
+        Win.box(x, h - 66, 11, 11, category(types[i]))
+        label(x + 19, h - 80, 121, 38, names[i], 0xbed1e6, 0)
+    }
+    Win.box(0, h - 39, w, 39, 0x151f2f)
+    Win.present()
+}
+
+fn hint(a: App) needs { Win } {
+    let msg = if a.message.is_empty() {
+        "Клик — перейти в папку или показать файл     •     ПКМ — Проводник     •     Пропущено: ${a.tree.skipped}"
+    } else { a.message.clone() }
+    Win.hover(0, 0, 0, 0, std.sys.utf8_to_utf16_nul(msg))
+}

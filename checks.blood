@@ -1,0 +1,86 @@
+namespace tilewood
+
+test "folder totals, Unicode filtering and reset" {
+    let t = Tree {}
+    t.dirs.push(Folder { path: "X:\\", items: [
+        Entry { name: "notes.txt", size: 20 },
+        Entry { name: "pics", size: 0, child: 1 },
+        Entry { name: "empty", size: 0 }
+    ] })
+    t.dirs.push(Folder { path: "X:\\pics", items: [
+        Entry { name: "ЁЖ.PNG", size: 60 },
+        Entry { name: "ёж.png", size: 30 }
+    ] })
+    filter(mut t, "", 0)
+    assert t.dirs[0].bytes == 110
+    assert t.dirs[0].files == 4
+    assert t.dirs[0].items[0].child == 1
+    filter(mut t, "ёж", 31)
+    assert t.dirs[0].bytes == 60
+    assert t.dirs[0].files == 1
+    filter(mut t, "absent", 0)
+    assert render(t, 0, 200, 120).tiles.is_empty()
+    filter(mut t, "", 0)
+    assert t.dirs[0].bytes == 110
+    assert category("x.PNG") == category("x.png")
+}
+
+test "two proportional rectangles in landscape and portrait" {
+    let t = Tree {}
+    t.dirs.push(Folder { path: ".", items: [
+        Entry { name: "a", size: 75 },
+        Entry { name: "b", size: 25 }
+    ] })
+    filter(mut t, "", 0)
+    for w in [100i32, 200i32] {
+        let c = render(t, 0, w, 300 - w)
+        assert c.tiles.len() == 2
+        let a = c.tiles[0].rect
+        let b = c.tiles[1].rect
+        assert a.w * a.h == 15000
+        assert b.w * b.h == 5000
+        assert !a.contains(b.x, b.y)
+    }
+}
+
+test "long drive and UNC search patterns" {
+    assert pattern("C:\\") == "\\\\?\\C:\\*"
+    assert pattern("\\\\host\\share") == "\\\\?\\UNC\\host\\share\\*"
+    assert pattern("folder") == "folder\\*"
+}
+
+test "system directory enumeration reports missing root" {
+    provide { Disk } {
+        let result = scan("?:\\invalid")
+        assert result.failed
+    }
+}
+
+test "many small files stay inside the viewport without overlap" {
+    let t = Tree {}
+    t.dirs.push(Folder { path: "." })
+    for i in 1..=500u64 {
+        t.dirs[0].items.push(Entry { name: "f$i", size: i, color: 0x56baff })
+    }
+    filter(mut t, "", 0)
+    let c = render(t, 0, 160, 90)
+    assert c.tiles.len() > 100
+    let used = Vec.filled<bool>(160 * 90, false)
+    for tile in c.tiles {
+        let r = tile.rect
+        assert r.x >= 0 && r.y >= 0 && r.x + r.w <= 160 && r.y + r.h <= 90
+        for y in r.y..r.y + r.h {
+            for x in r.x..r.x + r.w {
+                let offset = (y * 160 + x).to_u64()
+                assert !used[offset]
+                used[offset] = true
+            }
+        }
+    }
+}
+
+test "IEC size formatting" {
+    assert human(0) == "0 Б"
+    assert human(1536) == "1,5 КиБ"
+    assert human(1073741824) == "1,0 ГиБ"
+}
