@@ -153,7 +153,7 @@ int tw_init(void){
         window.acceptsMouseMovedEvents=YES;
         [canvas registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         search=[[NSSearchField alloc]initWithFrame:NSMakeRect(width-222,12,200,30)];
-        search.delegate=canvas;search.placeholderString=@"Поиск   ⌘F";
+        search.delegate=canvas;search.placeholderString=@"⌘F";
         search.autoresizingMask=NSViewMinXMargin|NSViewMaxYMargin;
         [canvas addSubview:search];[window makeFirstResponder:canvas];
         NSMenu *menu=[[NSMenu alloc]initWithTitle:@"Tilewood"];
@@ -218,7 +218,8 @@ static NSBitmapImageRep *bitmap(const uint32_t *p,int w,int h){
     return img;
 }
 void tw_image(const uint32_t *p,size_t n,int w,int h){
-    if(n==(size_t)w*h)@autoreleasepool {
+    if(n!=(size_t)w*h)return;
+    @autoreleasepool {
         [bitmap(p,w,h) drawInRect:NSMakeRect(22,136,w,h) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
     }
 }
@@ -366,7 +367,7 @@ int tw_print(void){
         NSImage *image=[[NSImage alloc]initWithSize:back.size];[image addRepresentation:back];
         NSImageView *v=[[NSImageView alloc]initWithFrame:NSMakeRect(0,0,width,height)];v.image=image;
         NSPrintInfo *info=[NSPrintInfo.sharedPrintInfo copy];
-        info.horizontalPagination=NSPrintingPaginationModeFit;info.verticalPagination=NSPrintingPaginationModeFit;
+        info.horizontalPagination=NSFitPagination;info.verticalPagination=NSFitPagination;
         return [[NSPrintOperation printOperationWithView:v printInfo:info] runOperation]?1:0;
     }
 }

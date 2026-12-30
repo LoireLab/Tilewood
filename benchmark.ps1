@@ -1,5 +1,5 @@
 # PowerShell 7. Build both versions outside the working tree.
-param([Parameter(Mandatory)][string]$Path, [ValidateSet('v0.1.0','v0.2.0')][string]$Baseline='v0.2.0', [ValidateRange(1,50)][int]$Runs=6)
+param([Parameter(Mandatory)][string]$Path, [ValidateSet('v0.1.0','v0.2.0','v1.0.0')][string]$Baseline='v1.0.0', [ValidateRange(1,50)][int]$Runs=6)
 $ErrorActionPreference='Stop'
 $target = (Resolve-Path -LiteralPath $Path).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) ("tilewood-bench-" + [guid]::NewGuid().ToString("N"))

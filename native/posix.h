@@ -6,6 +6,9 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#ifdef __linux__
+#include <sys/sysmacros.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <dirent.h>
@@ -84,6 +87,21 @@ int tw_next(uintptr_t h,char *name,size_t cap,uint64_t *size,int *kind,uint64_t 
     } while(!strcmp(e->d_name,".") || !strcmp(e->d_name,".."));
     struct stat st;
     size_t len=strlen(e->d_name);
+#ifdef STATX_BTIME
+    // A single metadata request gets all timestamps on filesystems with birth time.
+    struct statx sx;
+    if(len<=cap && count>=3 && !statx(dirfd(c->dir),e->d_name,AT_SYMLINK_NOFOLLOW,STATX_BASIC_STATS|STATX_BTIME,&sx)){
+        if((!S_ISREG(sx.stx_mode) && !S_ISDIR(sx.stx_mode)) ||
+           makedev(sx.stx_dev_major,sx.stx_dev_minor)!=c->device){*kind=1024;return 1;}
+        memcpy(name,e->d_name,len);
+        *kind=(S_ISDIR(sx.stx_mode)?16:0)|(name[0]=='.'?2:0);
+        *size=S_ISDIR(sx.stx_mode)?0:sx.stx_size;
+        dates[0]=sx.stx_mask&STATX_BTIME?stamp((struct timespec){sx.stx_btime.tv_sec,sx.stx_btime.tv_nsec}):0;
+        dates[1]=stamp((struct timespec){sx.stx_mtime.tv_sec,sx.stx_mtime.tv_nsec});
+        dates[2]=stamp((struct timespec){sx.stx_atime.tv_sec,sx.stx_atime.tv_nsec});
+        return (int)len;
+    }
+#endif
     if(len>cap || count<3 || fstatat(dirfd(c->dir),e->d_name,&st,AT_SYMLINK_NOFOLLOW) ||
        (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) || st.st_dev!=c->device){
         *kind=1024;
@@ -95,13 +113,8 @@ int tw_next(uintptr_t h,char *name,size_t cap,uint64_t *size,int *kind,uint64_t 
 #ifdef __APPLE__
     dates[0]=stamp(st.st_birthtimespec);
 #else
-    // ctime is metadata change time, not the birth date.
+    // ctime records metadata changes, not file creation.
     dates[0]=0;
-#ifdef STATX_BTIME
-    struct statx sx;
-    if(!statx(dirfd(c->dir),e->d_name,AT_SYMLINK_NOFOLLOW,STATX_BTIME,&sx) && (sx.stx_mask&STATX_BTIME))
-        dates[0]=stamp((struct timespec){sx.stx_btime.tv_sec,sx.stx_btime.tv_nsec});
-#endif
 #endif
     dates[1]=stamp(st.MT);dates[2]=stamp(st.AT);
     return (int)len;

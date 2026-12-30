@@ -9,6 +9,7 @@ static cairo_t *dc;
 static int watch_fd=-1;
 static guint watch_source;
 static guint timer;
+static GdkEvent *trigger;
 static char *utf8(const U *s){
     gchar *v=g_utf16_to_utf8(s,-1,NULL,NULL,NULL);
     char *copy=strdup(v?v:"");
@@ -116,6 +117,8 @@ void tw_begin(int *w,int *h){
 }
 void tw_present(void){gtk_widget_queue_draw(canvas);step();}
 static gboolean key(GtkWidget *widget,GdkEventKey *e,gpointer data){
+    if(trigger)gdk_event_free(trigger);
+    trigger=gdk_event_copy((GdkEvent*)e);
     int k=e->keyval;
     int typing=gtk_widget_has_focus(search);
     ctrl=!!(e->state&GDK_CONTROL_MASK);
@@ -153,6 +156,8 @@ static gboolean key(GtkWidget *widget,GdkEventKey *e,gpointer data){
 }
 static gboolean button(GtkWidget *w,GdkEventButton *e,gpointer data){
     if(e->type!=GDK_BUTTON_RELEASE){
+        if(trigger)gdk_event_free(trigger);
+        trigger=gdk_event_copy((GdkEvent*)e);
         gtk_widget_grab_focus(canvas);focus=0;
         if(e->button==8 || e->button==9){record_event(e->button==8?101:102);return TRUE;}
     }
@@ -195,7 +200,7 @@ int tw_init(void){
     gtk_widget_set_can_focus(canvas,TRUE);
     gtk_container_add(GTK_CONTAINER(overlay),canvas);
     search=gtk_search_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(search),"Поиск    Ctrl+F");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(search),"Ctrl+F");
     gtk_entry_set_max_length(GTK_ENTRY(search),127);
     gtk_widget_set_halign(search,GTK_ALIGN_END);gtk_widget_set_valign(search,GTK_ALIGN_START);
     gtk_widget_set_margin_top(search,10);gtk_widget_set_margin_end(search,22);
@@ -352,7 +357,7 @@ int tw_menu(const U *lines,int x,int y){
     gtk_widget_show_all(menu);
     CONNECT(menu,"selection-done",finish_menu);
     GdkRectangle r={x<0?mx:x,y<0?my:y,1,1};
-    gtk_menu_popup_at_rect(GTK_MENU(menu),gtk_widget_get_window(canvas),&r,GDK_GRAVITY_SOUTH_WEST,GDK_GRAVITY_NORTH_WEST,NULL);
+    gtk_menu_popup_at_rect(GTK_MENU(menu),gtk_widget_get_window(canvas),&r,GDK_GRAVITY_SOUTH_WEST,GDK_GRAVITY_NORTH_WEST,trigger);
     gtk_main();gtk_widget_destroy(menu);return menu_id;
 }
 int tw_form(const U *heading,const U *spec,int mode,U *out,size_t cap){
