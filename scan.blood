@@ -1,9 +1,12 @@
 namespace tilewood
 
-extern service Disk {
+shareable extern service Disk {
     fn start(@ptr pattern: [u16]) -> u64 = "tw_start"
-    fn next(handle: u64, mut name: [u16], mut size: u64, mut kind: i32) -> i32 = "tw_next"
+    fn next(handle: u64, mut name: [u16], mut size: u64, mut kind: i32, mut dates: [u64]) -> i32 = "tw_next"
     fn close(handle: u64) = "tw_close"
+}
+
+extern service Progress {
     fn progress(files: u64, bytes: u64) -> i32 = "tw_progress"
 }
 
@@ -12,12 +15,17 @@ struct Entry {
     size: u64
     visible: u64 = 0
     child: u64 = 0 // Zero is the root, never a child.
-    color: u32 = 0
+    attrs: u32 = 0
+    created: u64 = 0
+    modified: u64 = 0
+    accessed: u64 = 0
+    space: bool = false
 }
 
 struct Folder {
     path: str
     parent: u64 = 0
+    folders: u64 = 0
     items: Vec<Entry> = []
     bytes: u64 = 0
     files: u64 = 0
@@ -28,6 +36,8 @@ struct Tree {
     skipped: u64 = 0
     cancelled: bool = false
     failed: bool = false
+    offline: bool = false
+    capacity: u64 = 0
 }
 
 fn join(base: str, name: str) -> str {
@@ -42,98 +52,84 @@ fn pattern(path: str) -> str {
     glob
 }
 
-fn category(name: str) -> u32 {
-    match std.text.ascii_lower_str(std.path.extension(name) ?? "") {
-        "mp4" | "mov" | "mkv" | "avi" | "webm" | "wav" | "flac" | "mp3" | "ogg" => 0x9485ff,
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "psd" | "tif" | "svg" => 0x46d6bf,
-        "zip" | "7z" | "rar" | "gz" | "tar" | "iso" | "zst" => 0xf8af61,
-        "exe" | "dll" | "msi" | "sys" | "pdb" | "lib" => 0x559cf8,
-        "doc" | "docx" | "pdf" | "txt" | "xls" | "xlsx" | "pptx" | "md" | "csv" => 0xef7995,
-        _ => 0x8299b4,
-    }
+struct Batch {
+    items: Vec<Entry> = []
+    files: u64 = 0
+    bytes: u64 = 0
+    skipped: u64 = 0
+    failed: bool = false
 }
 
-fn scan(path: str) -> Tree needs { Disk } {
+fn read_dir(path: str) -> Batch needs { Disk } {
+    let handle = Disk.start(std.sys.utf8_to_utf16_nul(pattern(path)))
+    if handle == 0 { return Batch { skipped: 1, failed: true } }
+    defer Disk.close(handle)
+    let result = Batch {}
+    let buf = Vec.filled<u16>(260, 0)
+    let dates = Vec.filled<u64>(3, 0)
+    loop {
+        let size = 0u64
+        let flags = 0i32
+        let n = Disk.next(handle, mut buf, mut size, mut flags, mut dates)
+        if n <= 0 {
+            if n < 0 { result.skipped += 1 }
+            break
+        }
+        if (flags & 1024) != 0 {
+            result.skipped += 1
+            continue
+        }
+        if buf[0] == 46 && (n == 1 || (n == 2 && buf[1] == 46)) { continue }
+        let name = std.sys.utf16_slice_to_utf8(buf.view_of()[0..n.to_u64()]) ?? ""
+        if name.is_empty() {
+            result.skipped += 1
+            continue
+        }
+        let item = Entry { name, size, attrs: flags.to_u32(), created: dates[0], modified: dates[1], accessed: dates[2] }
+        if (flags & 16) == 0 {
+            result.files += 1
+            result.bytes += size
+        }
+        result.items.push(move item)
+    }
+    result
+}
+
+fn scan(path: str) -> Tree needs { Disk, Progress, std.tasks.Tasks } {
     let tree = Tree {}
     tree.dirs.push(Folder { path: path.replace("/", "\\") })
     let files = 0u64
     let bytes = 0u64
     let last = std.perf.now_ns()
-    let buf = Vec.filled<u16>(260, 0)
     let i = 0u64
     while i < tree.dirs.len() {
-        let base = tree.dirs[i].path.clone()
-        let handle = Disk.start(std.sys.utf8_to_utf16_nul(pattern(base)))
-        if handle == 0 {
-            tree.skipped += 1
-            if i == 0 { tree.failed = true }
-        } else {
-            defer Disk.close(handle)
-            loop {
-                if std.perf.now_ns() - last > 50000000 {
-                    if Disk.progress(files, bytes) != 0 {
-                        tree.cancelled = true
-                        return tree
-                    }
-                    last = std.perf.now_ns()
-                }
-                let size = 0u64
-                let kind = 0i32
-                let n = Disk.next(handle, mut buf, mut size, mut kind)
-                if n <= 0 {
-                    if n < 0 { tree.skipped += 1 }
-                    break
-                }
-                if kind == 3 {
-                    tree.skipped += 1
-                    continue
-                }
-                let name = std.sys.utf16_slice_to_utf8(buf.view_of()[0..n.to_u64()]) ?? ""
-                if name.is_empty() {
-                    tree.skipped += 1
-                    continue
-                }
-                if name == "." || name == ".." { continue }
-                let item = Entry { name, size }
-                if kind == 2 {
+        // Workers enumerate independently. Only the UI thread assigns tree indices.
+        let end = std.num.min(i + 1024, tree.dirs.len())
+        let group = tree.dirs.view_of()[i..end]
+        let results = std.tasks.par_map_dynamic(group, 2) { dir => read_dir(dir.path) }
+        for batch in move results {
+            if i == 0 { tree.failed = batch.failed }
+            tree.skipped += batch.skipped
+            files += batch.files
+            bytes += batch.bytes
+            let items = move batch.items
+            for item in mut items {
+                if (item.attrs & 16) != 0 {
                     item.child = tree.dirs.len()
-                    tree.dirs.push(Folder { path: join(base, item.name), parent: i })
-                } else {
-                    files += 1
-                    bytes += size
-                    item.color = category(item.name)
+                    let sub = join(tree.dirs[i].path, item.name)
+                    tree.dirs.push(Folder { path: sub, parent: i })
                 }
-                tree.dirs[i].items.push(move item)
             }
+            tree.dirs[i].items = move items
+            i += 1
         }
-        i += 1
+        if std.perf.now_ns() - last > 50000000 {
+            if Progress.progress(files, bytes) != 0 {
+                tree.cancelled = true
+                return tree
+            }
+            last = std.perf.now_ns()
+        }
     }
     tree
-}
-
-fn filter(mut tree: Tree, query: str, minimum: u64) {
-    let needle = std.text.lower(query)
-    // Parents precede children, so reverse order computes each subtotal once.
-    for j in 0..tree.dirs.len() {
-        let i = tree.dirs.len() - j - 1
-        let bytes = 0u64
-        let files = 0u64
-        for k in 0..tree.dirs[i].items.len() {
-            let id = tree.dirs[i].items[k].child
-            let size = tree.dirs[i].items[k].size
-            let visible = 0u64
-            if id != 0 {
-                visible = tree.dirs[id].bytes
-                files += tree.dirs[id].files
-            } else if size >= minimum && (needle.is_empty() || std.text.lower(tree.dirs[i].items[k].name).contains(needle)) {
-                visible = size
-                files += 1
-            }
-            tree.dirs[i].items[k].visible = visible
-            bytes += visible
-        }
-        tree.dirs[i].bytes = bytes
-        tree.dirs[i].files = files
-        tree.dirs[i].items.sort_by { a, b => b.visible.cmp(a.visible) }
-    }
 }

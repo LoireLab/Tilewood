@@ -1,0 +1,187 @@
+namespace tilewood
+
+fn locate(tree: Tree, path: str) -> u64 {
+    let key = std.text.lower(path)
+    for i in 0..tree.dirs.len() {
+        if tree.dirs[i].path.len() == key.len() && std.text.lower(tree.dirs[i].path) == key { return i }
+    }
+    0
+}
+
+fn remember(mut a: App) {
+    if a.tree.offline || a.tree.dirs.is_empty() { return }
+    let path = a.tree.dirs[a.current].path.clone()
+    if path.contains("|") || path.contains("\t") || path.contains("\n") || path.len() > 1024 { return }
+    let history = Vec.new<str>()
+    history.push(path.clone())
+    for old in a.opts.history {
+        if old != path && history.len() < 10 { history.push(old.clone()) }
+    }
+    a.opts.history = move history
+}
+
+fn load(mut a: App, path: str, whole: bool) needs { Win, Disk, Progress, std.tasks.Tasks } {
+    let target = path.replace("/", "\\")
+    let drive = target.len() >= 3 && target.byte(1) == 58 && target.byte(2) == 92
+    let base = if whole && drive { target[0..3].clone() } else { target.clone() }
+    remember(mut a)
+    Win.busy(1)
+    defer Win.busy(0)
+    let w = 0i32
+    let h = 0i32
+    Win.begin(mut w, mut h)
+    label(0, h / 2 - 54, w, 44, "Сканирование    •    Esc для отмены", 0x63e1c4, 10)
+    label(30, h / 2, w - 60, 40, base, 0xcbdaf0, 24)
+    Win.present()
+    let start = std.perf.now_ns()
+    let t = scan(base)
+    if t.cancelled {
+        a.message = "Сканирование отменено"
+    } else if t.failed {
+        a.message = "Не удалось прочитать папку  ·  $base"
+    } else {
+        let free = 0u64
+        t.capacity = Win.capacity(wide(base), mut free)
+        if free > 0 && drive && base.len() == 3 {
+            t.dirs[0].items.push(Entry { name: "Свободно", size: free, space: true })
+        }
+        apply(mut t, a.query, a.opts)
+        a.current = if base == target { 0 } else { locate(t, target) }
+        a.tree = move t
+        a.scroll = 0
+        a.elapsed = (std.perf.now_ns() - start) / 1000000
+    }
+}
+
+fn from_file(mut a: App, path: str) needs { Win, std.sys.Fs } {
+    if path.is_empty() { return }
+    let .Some(t) = parse_tree(read_data(path, 536870912)) else {
+        info("Не удалось загрузить дерево. Проверьте формат TRE или XML, кодировку UTF-8 и размер до 512 МиБ.")
+        return
+    }
+    remember(mut a)
+    let tree = move t
+    apply(mut tree, a.query, a.opts)
+    a.tree = move tree
+    a.current = 0
+    a.scroll = 0
+    a.elapsed = 0
+}
+
+fn file_menu(mut a: App, selected: i32) needs { Win, std.sys.Fs } {
+    let id = selected
+    if id == 0 {
+        let disabled = if a.tree.dirs.is_empty() { "!" } else { "" }
+        id = Win.menu(wide("Открыть дерево XML…\nОткрыть дерево TRE…\n-\n${disabled}Сохранить дерево XML…\tCtrl+S\n${disabled}Сохранить дерево TRE…\n${disabled}Сохранить карту BMP…\n${disabled}Печать…\tCtrl+P\n-\n${disabled}Свойства карты"), 528, 54)
+    }
+    if id == 1 || id == 2 {
+        from_file(mut a, choose(if id == 1 { "xml" } else { "tre" }, false))
+        return
+    }
+    if a.tree.dirs.is_empty() { return }
+    if id == 3 || id == 4 {
+        let name = choose(if id == 3 { "xml" } else { "tre" }, true)
+        if !name.is_empty() {
+            let data = snapshot(a.tree, a.current, id == 4)
+            if data.len() > 536870912 { info("Снимок больше 512 МиБ. Выберите папку меньшего размера.") }
+            else { write_data(name, data) }
+        }
+    }
+    if id == 5 {
+        let name = choose("bmp", true)
+        if !name.is_empty() { write_data(name, bitmap(a.chart)) }
+    }
+    if id == 6 && Win.print() < 0 { info("Ошибка печати") }
+    if id == 7 {
+        let d = a.current
+        info("${a.tree.dirs[d].path}\n\nФайлов    ${a.tree.dirs[d].files}\nПапок с данными    ${a.tree.dirs[d].folders}\nОбъём карты    ${a.tree.dirs[d].bytes} Б\nПропусков при обходе    ${a.tree.skipped}\nОбход и расчёт    ${a.elapsed} мс\nКарта    ${a.width - 350} × ${a.height - 222} · 32 бита")
+    }
+}
+
+fn percent(size: u64, total: u64) -> str {
+    if total == 0 { return "—" }
+    let n = std.f64.round(size.to_f64() * 1000.0 / total.to_f64()).to_u64()
+    if n == 0 && size > 0 { return "<0,1%" }
+    "${n/10},${n%10}%"
+}
+
+fn highlight(a: App, tile: Tile, path: str) needs { Win } {
+    let e = a.tree.dirs[tile.dir].items[tile.index].visible
+    let r = tile.rect
+    let size = if a.opts.show_size { "${human(e)}   ·   " } else { "" }
+    let disk = if a.tree.capacity > 0 { "   ·   диск ${percent(e, a.tree.capacity)}" } else { "" }
+    let folder = if tile.dir == a.current { "" } else { "папка ${human(a.tree.dirs[tile.dir].bytes)}   ·   " }
+    let desc = "${size}${folder}карта ${percent(e, a.tree.dirs[a.current].bytes)}$disk    ·    $path"
+    Win.hover(r.x, r.y, r.w, r.h, wide(desc))
+    Win.path(0,0,0,0,a.opts.dir_rgb,a.opts.file_rgb)
+    if a.opts.selection == 0 { return }
+    let id = tile.dir
+    let chain = Vec.new<u64>()
+    while id != a.current && chain.len() < 128 {
+        chain.push(id)
+        id = a.tree.dirs[id].parent
+    }
+    for i in 0..chain.len() {
+        if a.opts.selection == 1 && i > 0 { break }
+        if a.opts.selection == 2 && i + 1 < chain.len() { continue }
+        if a.chart.bounds.get_view(chain[chain.len()-i-1]) is .Some(b) {
+            Win.path(22+b.x,136+b.y,b.w,b.h,a.opts.dir_rgb,a.opts.file_rgb)
+        }
+    }
+}
+
+fn pointer(mut a: App, tile: Tile, event: i32) -> bool needs { Win } {
+    let d = tile.dir
+    let i = tile.index
+    let child = a.tree.dirs[d].items[i].child
+    let space = a.tree.dirs[d].items[i].space
+    let path = if space { "Свободно" } else { join(a.tree.dirs[d].path, a.tree.dirs[d].items[i].name) }
+    if event == 4 {
+        highlight(a, tile, path)
+        return false
+    }
+    let next = if child > 0 { child } else { d }
+    let action = 1i32
+    if event == 3 {
+        let no = if a.tree.offline || space { "!" } else { "" }
+        let rm = if child > 0 { "!" } else { no.clone() }
+        action = Win.menu(wide("На уровень ниже\tEnter\nНа уровень выше\tBackspace\nК папке файла\nВ корень\tHome\n-\n${no}Показать в Проводнике\n${no}Открыть…\n${no}Свойства…\n${rm}В корзину…\n${no}Свойства папки…"), -1, -1)
+    } else if event == 2 && tile.rect.x < a.width - 312 {
+        // Single click keeps the selection. Double click or Enter steps down.
+        highlight(a, tile, path)
+        return false
+    } else if event == 2 && child == 0 { action = 5 }
+    if action == 0 { return false }
+    if action >= 5 {
+        if a.tree.offline || space || (action == 8 && child > 0) { return false }
+        let result = if action == 9 {
+            Win.action(2, wide(a.tree.dirs[d].path), 0, 0)
+        } else if action == 5 {
+            if Win.reveal(wide(path)) == 0 { -1i32 } else { 1i32 }
+        } else {
+            Win.action(action - 5, wide(path), a.tree.dirs[d].items[i].modified, a.tree.dirs[d].items[i].size)
+        }
+        if result < 0 { info("Операция недоступна. Проверьте путь, права и актуальность карты.") }
+        if result == 1 && action == 8 {
+            let removed = try a.tree.dirs[d].items.swap_remove(i)
+            if removed.is_err() {
+                info("Файл перемещён. Для обновления карты нажмите F5.")
+                return false
+            }
+            apply(mut a.tree, a.query, a.opts)
+            a.message = "Файл отправлен в корзину. Для обновления места на диске нажмите F5."
+            a.scroll = 0
+            return true
+        }
+        return false
+    }
+    if action == 1 {
+        while next != a.current && a.tree.dirs[next].parent != a.current { next = a.tree.dirs[next].parent }
+    }
+    if action == 2 { next = a.tree.dirs[a.current].parent }
+    if action == 3 { next = if child > 0 { child } else { d } }
+    if action == 4 { next = 0 }
+    a.current = next
+    a.scroll = 0
+    true
+}

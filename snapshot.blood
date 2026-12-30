@@ -1,0 +1,165 @@
+namespace tilewood
+
+fn escaped(s: str) -> str {
+    s.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+fn unescape(s: str) -> str {
+    s.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+fn attribute(mut text: str, key: str, value: str, tre: bool) {
+    if value.is_empty() { return }
+    if tre { text.push("<") }
+    text.push(" $key=\"${escaped(value)}\"")
+    if tre { text.push(">\n") }
+}
+
+priv fn emit_entry(mut text: str, e: Entry, node: bool, tre: bool) needs { Win } {
+    text.push(if node { "<node" } else { "<leaf" })
+    if tre { text.push(">\n") }
+    let key = if !tre { "name" } else if node { "nname" } else { "lname" }
+    attribute(mut text, key, e.name, tre)
+    if !node || !tre { attribute(mut text, if tre { "lsize" } else { "size" }, "${e.visible}", tre) }
+    attribute(mut text, if !tre { "type" } else if node { "ntype" } else { "ltype" }, "${e.attrs}", tre)
+    attribute(mut text, "crdate", formatted(e.created), tre)
+    attribute(mut text, "moddate", formatted(e.modified), tre)
+    attribute(mut text, "accdate", formatted(e.accessed), tre)
+    if !node { text.push(if tre { "</leaf>\n" } else { "/>\n" }) }
+    else if !tre { text.push(">\n") }
+}
+
+@derive(Copy)
+struct Frame { dir: u64, next: u64 = 0 }
+
+fn snapshot(tree: Tree, root: u64, tre: bool) -> str needs { Win } {
+    let text = if tre { "" } else { "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" }
+    let stack = Vec.new<Frame>()
+    emit_entry(mut text, Entry { name: tree.dirs[root].path.clone(), size: 0, visible: tree.dirs[root].bytes }, true, tre)
+    stack.push(Frame { dir: root })
+    while !stack.is_empty() {
+        let k = stack.len() - 1
+        let d = stack[k].dir
+        let i = stack[k].next
+        if i == tree.dirs[d].items.len() {
+            let _ = stack.pop() ?? Frame { dir: 0 }
+            text.push("</node>\n")
+            continue
+        }
+        stack[k].next += 1
+        if tree.dirs[d].items[i].space || tree.dirs[d].items[i].visible == 0 { continue }
+        let child = tree.dirs[d].items[i].child
+        emit_entry(mut text, tree.dirs[d].items[i], child > 0, tre)
+        if child > 0 { stack.push(Frame { dir: child }) }
+    }
+    if tre { text.push("</end>\n") }
+    text
+}
+
+// Both formats use quoted attributes. TRE puts each one in a separate tag.
+fn parse_fields(mut e: Entry, data: str) -> bool needs { Win } {
+    let p = 0u64
+    while p < data.len() {
+        let eq = data.find_from("=", p) ?? data.len()
+        if eq == data.len() {
+            let tail = data[p..data.len()].trim()
+            return tail.is_empty() || tail == "/"
+        }
+        let key = std.text.ascii_lower_str(data[p..eq].trim())
+        let start = data.find_from("\"", eq + 1) ?? data.len()
+        if start == data.len() { return false }
+        let end = data.find_from("\"", start + 1) ?? data.len()
+        if end == data.len() { return false }
+        let value = unescape(data[start + 1..end].clone())
+        match key {
+            "name" | "nname" | "lname" => e.name = value.clone(),
+            "size" | "lsize" | "nsize" => e.size = number(value),
+            "type" | "ltype" | "ntype" => {
+                let n = number(value)
+                if n > 4294967295 { return false }
+                e.attrs = n.to_u32()
+            },
+            "crdate" => e.created = Win.date(wide(value), 0),
+            "moddate" => e.modified = Win.date(wide(value), 0),
+            "accdate" => e.accessed = Win.date(wide(value), 0),
+            _ => {},
+        }
+        p = end + 1
+    }
+    true
+}
+
+fn parse_tree(text: str) -> Option<Tree> needs { Win } {
+    let tree = Tree { offline: true }
+    let stack = Vec.new<u64>()
+    let p = 0u64
+    let total = 0u64
+    let path_bytes = 0u64
+    while p < text.len() {
+        let start = text.find_from("<", p) ?? text.len()
+        if start == text.len() { break }
+        let end = text.find_from(">", start + 1) ?? text.len()
+        if end == text.len() { return .None }
+        let tag = text[start + 1..end].trim()
+        p = end + 1
+        if tag.starts_with("?xml") || tag.starts_with("!--") || tag == "/end" { continue }
+        if tag == "/node" {
+            if stack.is_empty() { return .None }
+            let _ = stack.pop() ?? 0
+            continue
+        }
+        let node = tag == "node" || tag.starts_with("node ")
+        let leaf = tag == "leaf" || tag.starts_with("leaf ")
+        if !node && !leaf { return .None }
+        let e = Entry { name: "", size: 0 }
+        if tag.len() > 4 {
+            if !parse_fields(mut e, tag[4..tag.len()]) { return .None }
+        } else {
+            loop {
+                let a = text.find_from("<", p) ?? text.len()
+                if a == text.len() { return .None }
+                let b = text.find_from(">", a + 1) ?? text.len()
+                if b == text.len() { return .None }
+                let field = text[a + 1..b].trim()
+                if node && !field.contains("=") { break }
+                p = b + 1
+                if leaf && field == "/leaf" { break }
+                if !parse_fields(mut e, field) { return .None }
+            }
+        }
+        if e.name.is_empty() || e.name.len() > 32768 || e.name.contains("\0") || e.size == std.u64.MAX { return .None }
+        let top = stack.is_empty()
+        if top && (!tree.dirs.is_empty() || leaf) { return .None }
+        let parent = if top { 0u64 } else { stack[stack.len()-1] }
+        if node {
+            let path = if top { e.name.clone() } else { join(tree.dirs[parent].path, e.name) }
+            path_bytes += path.len()
+            if path_bytes > 268435456 || path.len() > 32768 || stack.len() > 1024 { return .None }
+            e.child = tree.dirs.len()
+            tree.dirs.push(Folder { path, parent })
+            if !tag.ends_with("/") { stack.push(e.child) }
+        } else {
+            if e.size > std.u64.MAX - total { return .None }
+            total += e.size
+        }
+        if !top { tree.dirs[parent].items.push(move e) }
+    }
+    if !stack.is_empty() || tree.dirs.is_empty() { return .None }
+    .Some(move tree)
+}
+
+fn bitmap(c: Chart) -> Vec<u8> {
+    let width = c.width.to_u32()
+    let height = (c.pixels.len() / width.to_u64()).to_u32()
+    let bytes = width * height * 4
+    let b = std.bytes.Bytes.new()
+    b.push_str("BM")
+    for v in [bytes + 54, 0, 54, 40, width, height, 0x00200001, 0, bytes, 0, 0, 0, 0] {
+        b.push_u32_le(v)
+    }
+    for i in 0..height.to_u64() {
+        let row = (height.to_u64() - i - 1) * width.to_u64()
+        for x in 0..width.to_u64() { b.push_u32_le(c.pixels[row+x]) }
+    }
+    b.into_vec()
+}

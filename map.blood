@@ -23,6 +23,8 @@ struct Chart {
     pixels: Vec<u32>
     width: i32
     tiles: Vec<Tile> = []
+    bounds: Map<u64, Rect> = Map.new()
+    colors: Map<str, u32> = Map.new()
 }
 
 // Slopes of the accumulated parabolic ridges, evaluated in map coordinates.
@@ -35,13 +37,13 @@ struct Surface {
     strength: f64 = 0.86
 }
 
-fn ridge(s: Surface, r: Rect) -> Surface {
+fn ridge(s: Surface, r: Rect, factor: f64) -> Surface {
     let dx = 2.0 * s.strength / r.w.to_f64()
     let dy = 2.0 * s.strength / r.h.to_f64()
     Surface {
         ax: s.ax + dx, bx: s.bx - dx * r.x.to_f64() - s.strength,
         ay: s.ay + dy, by: s.by - dy * r.y.to_f64() - s.strength,
-        strength: std.num.max(0.48, s.strength * 0.78)
+        strength: s.strength * factor
     }
 }
 
@@ -68,23 +70,28 @@ fn aspect(side: f64, area: f64, largest: f64, smallest: f64) -> f64 {
     std.num.max(largest / (width * width), (width * width) / smallest)
 }
 
-fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface, depth: u64) {
+fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface, depth: u64, o: Options) {
+    chart.bounds.insert(dir, bounds)
+    let factor = o.scale.to_f64() / 100.0
     let left = bounds
     let remaining = tree.dirs[dir].bytes
     let i = 0u64
     while remaining > 0 && left.w > 0 && left.h > 0 {
-        let vertical = left.w >= left.h
-        let side = std.num.min(left.w, left.h).to_f64()
-        let length = std.num.max(left.w, left.h).to_f64()
+        let vertical = if o.mode == 0 { left.w >= left.h } else { (depth % 2 == 0) != o.horizontal }
+        let side = if vertical { left.h.to_f64() } else { left.w.to_f64() }
+        let length = if vertical { left.w.to_f64() } else { left.h.to_f64() }
         let scale = side * length / remaining.to_f64()
         let total = tree.dirs[dir].items[i].visible
         let largest = total.to_f64() * scale
+        let smallest = largest
         let worst = aspect(side, largest, largest, largest)
         let end = i + 1
-        while end < tree.dirs[dir].items.len() {
+        while o.mode == 0 && end < tree.dirs[dir].items.len() {
             let size = tree.dirs[dir].items[end].visible
             if size == 0 { break }
-            let score = aspect(side, (total + size).to_f64() * scale, largest, size.to_f64() * scale)
+            largest = std.num.max(largest, size.to_f64() * scale)
+            smallest = std.num.min(smallest, size.to_f64() * scale)
+            let score = aspect(side, (total + size).to_f64() * scale, largest, smallest)
             if score > worst { break }
             worst = score
             total += size
@@ -92,8 +99,8 @@ fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface
         }
         let strip = std.f64.round(length * total.to_f64() / remaining.to_f64()).to_i32()
         // If the remaining files are subpixel, show their combined area.
-        if strip == 0 {
-            paint(mut chart, left, ridge(surface, left), 0x8299b4)
+        if strip == 0 && o.sort == 0 && !o.ascending && o.mode == 0 {
+            paint(mut chart, left, ridge(surface, left, factor), 0x8299b4)
             break
         }
         let offset = 0i32
@@ -109,12 +116,12 @@ fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface
             offset = edge
             if r.w == 0 || r.h == 0 { continue }
             let child = tree.dirs[dir].items[j].child
-            let s = ridge(surface, r)
-            if child != 0 && r.w >= 9 && r.h >= 9 && depth < 48 {
+            let s = ridge(surface, r, factor)
+            if child != 0 && r.w >= 9 && r.h >= 9 && depth + 1 < o.depth {
                 let inner = Rect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }
-                layout(mut chart, tree, child, inner, s, depth + 1)
+                layout(mut chart, tree, child, inner, s, depth + 1, o)
             } else {
-                let color = if child == 0 { tree.dirs[dir].items[j].color } else { 0x7d94ab }
+                let color = shade(tree.dirs[dir].items[j], o, chart.colors)
                 paint(mut chart, r, s, color)
                 chart.tiles.push(Tile { rect: r, dir, index: j })
             }
@@ -131,10 +138,12 @@ fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface
     }
 }
 
-fn render(tree: Tree, dir: u64, width: i32, height: i32) -> Chart {
+fn render(tree: Tree, dir: u64, width: i32, height: i32, o: Options) -> Chart {
     let chart = Chart { pixels: Vec.filled<u32>(width.to_u64() * height.to_u64(), 0x111b28), width }
+    chart.colors = palette(scheme(o)) ?? Map.new<str, u32>()
     if !tree.dirs.is_empty() {
-        layout(mut chart, tree, dir, Rect { x: 0, y: 0, w: width, h: height }, Surface {}, 0)
+        let strength = if o.mode == 2 { 0.0 } else { o.height.to_f64() / 100.0 }
+        layout(mut chart, tree, dir, Rect { x: 0, y: 0, w: width, h: height }, Surface { strength }, 0, o)
     }
     chart
 }

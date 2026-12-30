@@ -1,0 +1,198 @@
+namespace tilewood
+
+fn wide(s: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(s) }
+
+fn decoded(buf: [u16], n: i32) -> str {
+    if n <= 0 || n.to_u64() > buf.len { return "" }
+    std.sys.utf16_slice_to_utf8(buf[0..n.to_u64()]) ?? ""
+}
+
+fn ask(title: str, spec: str, mode: i32) -> Option<str> needs { Win } {
+    let buf = Vec.filled<u16>(32768, 0)
+    let n = Win.form(wide(title), wide(spec), mode, mut buf)
+    if n < 0 { return .None }
+    .Some(decoded(buf, n))
+}
+
+fn info(s: str) needs { Win } { Win.info(wide(s)) }
+
+fn choose(ext: str, save: bool) -> str needs { Win } {
+    let buf = Vec.filled<u16>(32768, 0)
+    let n = Win.file(if save { 1 } else { 0 }, wide(ext), mut buf)
+    decoded(buf, n)
+}
+
+fn formatted(tick: u64) -> str needs { Win } {
+    if tick == 0 { return "" }
+    let buf = Vec.filled<u16>(32, 0)
+    let n = Win.time(tick, mut buf)
+    decoded(buf, n)
+}
+
+fn day(tick: u64) -> str needs { Win } {
+    let s = formatted(tick)
+    if s.len() >= 10 { s[0..10].clone() } else { "" }
+}
+
+fn date_value(text: str, end: bool) -> u64 needs { Win } {
+    if text.is_empty() { return 0 }
+    let tick = Win.date(wide(text), if end { 1 } else { 0 })
+    if tick == 0 || day(tick) != text { return std.u64.MAX }
+    tick
+}
+
+fn flag(on: bool) -> str { if on { "1" } else { "0" } }
+
+fn check(on: bool) -> str { if on { "+" } else { "" } }
+
+fn number(s: str) -> u64 { std.num.parse_u64(s.trim()) ?? std.u64.MAX }
+
+fn amount(s: str) -> u64 {
+    if s.is_empty() { return 0 }
+    let t = std.text.ascii_lower_str(s.trim())
+    let scale = if t.ends_with("k") { 1024u64 } else if t.ends_with("m") { 1048576u64 }
+        else if t.ends_with("g") { 1073741824u64 } else { 1u64 }
+    if scale == 1 { return number(t) }
+    let n = number(t[0..t.len() - 1])
+    if n > std.u64.MAX / scale { return std.u64.MAX }
+    n * scale
+}
+
+fn edit_rules(mut o: Options) needs { Win } {
+    let r = o.rules.clone()
+    let spec = "Включать маски|Нет|Да\t${flag(r.use_include)}\nМаски через ;\t${r.include}\nИсключать маски|Нет|Да\t${flag(r.use_exclude)}\nИсключения через ;\t${r.exclude}\nРазмеры|Нет|Да\t${flag(r.use_size)}\nОт, байт или K/M/G\t${r.minimum}\nДо, 0 без ограничения\t${r.maximum}\nДаты|Нет|Да\t${flag(r.use_date)}\nВыбрать дату|Изменения|Создания|Доступа\t${r.date}\nС, ГГГГ-ММ-ДД\t${day(r.after)}\nПо, ГГГГ-ММ-ДД\t${day(r.before)}"
+    let .Some(text) = ask("Фильтры  ·  * — строка, ? — один символ", spec, 0) else { return }
+    let v = text.split("\n")
+    if v.len() != 11 { return }
+    let next = Rules { enabled: true, use_include: v[0] == "1", include: v[1].clone(),
+        use_exclude: v[2] == "1", exclude: v[3].clone(), use_size: v[4] == "1",
+        minimum: amount(v[5]), maximum: amount(v[6]), use_date: v[7] == "1", date: number(v[8]),
+        after: date_value(v[9], false), before: date_value(v[10], true) }
+    if valid_rules(next) && next.minimum != std.u64.MAX && next.maximum != std.u64.MAX {
+        o.rules = move next
+    } else { info("Проверьте границы размеров и даты. Пример даты — 2026-01-31.") }
+}
+
+fn edit_view(mut o: Options) needs { Win } {
+    let spec = "Карта|Квадраты с рельефом|Полосы с рельефом|Плоские полосы\t${o.mode}\nПервое деление полос|Вертикальное|Горизонтальное\t${flag(o.horizontal)}\nВысота, % (0–400)\t${o.height}\nМасштаб, % (0–100)\t${o.scale}\nГлубина (1–128)\t${o.depth}\nСортировка|Размер|Имя|Изменение|Создание|Доступ\t${o.sort}\nПорядок|По убыванию|По возрастанию\t${flag(o.ascending)}\nСкрытые объекты|Скрывать|Показывать\t${flag(o.hidden)}\nСвободное место|Скрывать|В корне без фильтров\t${flag(o.free)}\nПри выборе папки|Сканировать папку|Сканировать весь диск\t${flag(o.drive)}\nПри запуске|Стартовое окно|Последняя папка\t${flag(o.restore)}"
+    let .Some(text) = ask("Вид и сканирование", spec, 0) else { return }
+    let v = text.split("\n")
+    if v.len() != 11 { return }
+    let next = Options { mode: number(v[0]), horizontal: v[1] == "1", height: number(v[2]),
+        scale: number(v[3]), depth: number(v[4]), sort: number(v[5]), ascending: v[6] == "1",
+        hidden: v[7] == "1", free: v[8] == "1", drive: v[9] == "1", restore: v[10] == "1",
+        ..o.clone() }
+    if valid_options(next) { o = move next } else { info("Проверьте диапазоны высоты, масштаба и глубины.") }
+}
+
+fn set_scheme(mut o: Options, source: str) needs { Win } {
+    if palette(source).is_none() || source.len() > 30000 {
+        info("Каждая строка содержит расширение и три компонента от 0 до 255. Например, PNG 70 214 191.")
+        return
+    }
+    o.scheme = source.replace("\r", "")
+    o.colors = true
+}
+
+fn write_data(path: str, data: [u8]) needs { Win, std.sys.Fs } {
+    if !path.is_empty() {
+        let result = try std.sys.Fs.write_atomic(path, data)
+        if result.is_err() { info("Не удалось записать файл. Проверьте права и свободное место.") }
+    }
+}
+
+fn read_data(path: str, limit: u64) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, limit) ?? std.bytes.Bytes.new()
+    bytes.to_str() ?? ""
+}
+
+fn preferences(mut a: App, menu: i32) needs { Win, std.sys.Fs } {
+    let o = a.opts.clone()
+    if menu == 16 { edit_rules(mut o) }
+    else if menu == 17 { edit_view(mut o) }
+    else if menu == 1 {
+        let id = Win.menu(wide("Настроить фильтры…\tF3\n${check(o.rules.enabled)}Применять фильтры\nСбросить фильтры и поиск\n-\nОткрыть фильтр…\nСохранить фильтр…"), 300, 54)
+        if id == 1 { edit_rules(mut o) }
+        if id == 2 { o.rules.enabled = !o.rules.enabled }
+        if id == 3 {
+            o.rules = Rules {}
+            a.query = ""
+            Win.clear()
+        }
+        if id == 4 {
+            let file = choose("json", false)
+            if !file.is_empty() {
+                let .Some(r) = (try std.json.decode<Rules>(read_data(file, 65536))).ok() else {
+                    info("Некорректный фильтр")
+                    return
+                }
+                if !valid_rules(r) {
+                    info("Проверьте границы фильтра")
+                    return
+                }
+                o.rules = move r
+            }
+        }
+        if id == 5 { write_data(choose("json", true), std.json.encode(o.rules)) }
+    } else {
+        let id = Win.menu(wide("Вид и сканирование…\tF4\nВыделение и подсказки…\nЦвет файла…\nЦвет папки…\n-\n${check(o.colors)}Цвета расширений\nИзменить схему…\nЗагрузить .col…\nСохранить .col…\nВернуть исходные цвета\nВыбрать цвет расширения…"), 405, 54)
+        if id == 1 { edit_view(mut o) }
+        if id == 2 {
+            let spec = "Выделить|Только файл|Базовую папку|Папку файла|Весь путь\t${o.selection}\nРазмер в подсказке|Нет|Да\t${flag(o.show_size)}"
+            if ask("Выделение", spec, 0) is .Some(value) {
+                let fields = value.split("\n")
+                if fields.len() == 2 {
+                    o.selection = number(fields[0])
+                    o.show_size = fields[1] == "1"
+                }
+            }
+        }
+        if id == 3 || id == 4 {
+            let c = Win.color(if id == 3 { o.file_rgb } else { o.dir_rgb })
+            if c >= 0 {
+                if id == 3 { o.file_rgb = c.to_u32() } else { o.dir_rgb = c.to_u32() }
+            }
+        }
+        if id == 5 { o.colors = !o.colors }
+        if id == 6 {
+            let spec = "Расширение и RGB, по одной строке. Например, JPG 70 214 191\t${scheme(o).replace("\n", "\r\n")}"
+            if ask("Цвета расширений", spec, 1) is .Some(value) { set_scheme(mut o, value) }
+        }
+        if id == 7 {
+            let path = choose("col", false)
+            if !path.is_empty() {
+                let text = read_data(path, 65536)
+                if text.is_empty() { info("Не удалось прочитать схему") } else { set_scheme(mut o, text) }
+            }
+        }
+        if id == 8 { write_data(choose("col", true), scheme(o)) }
+        if id == 10 {
+            if ask("Цвет расширения", "Расширение без точки\t", 0) is .Some(name) {
+                let ext = std.text.ascii_lower_str(name.trim())
+                if ext.is_empty() || ext.contains(".") || std.text.split_whitespace(ext).len() != 1 {
+                    info("Укажите одно расширение без точки.")
+                    return
+                }
+                let colors = scheme(o)
+                let map = palette(colors) ?? Map.new<str,u32>()
+                let picked = Win.color(map.get(ext) ?? 0x8299b4)
+                if picked >= 0 {
+                    let c = picked.to_u32()
+                    let text = "$ext ${c >> 16} ${(c >> 8) & 255} ${c & 255}\n"
+                    for row in colors.lines() {
+                        let cells = std.text.split_whitespace(row)
+                        if !cells.is_empty() && std.text.ascii_lower_str(cells[0]) != ext { text.push("$row\n") }
+                    }
+                    set_scheme(mut o, text)
+                }
+            }
+        }
+        if id == 9 {
+            o.scheme = ""
+            o.colors = true
+        }
+    }
+    if valid_options(o) { a.opts = move o }
+    a.scroll = 0
+    apply(mut a.tree, a.query, a.opts)
+}

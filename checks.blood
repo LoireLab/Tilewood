@@ -11,18 +11,19 @@ test "folder totals, Unicode filtering and reset" {
         Entry { name: "ЁЖ.PNG", size: 60 },
         Entry { name: "ёж.png", size: 30 }
     ] })
-    filter(mut t, "", 0)
+    apply(mut t, "", Options {})
     assert t.dirs[0].bytes == 110
     assert t.dirs[0].files == 4
     assert t.dirs[0].items[0].child == 1
-    filter(mut t, "ёж", 31)
+    apply(mut t, "ёж", Options { rules: Rules { enabled: true, minimum: 31 } })
     assert t.dirs[0].bytes == 60
     assert t.dirs[0].files == 1
-    filter(mut t, "absent", 0)
-    assert render(t, 0, 200, 120).tiles.is_empty()
-    filter(mut t, "", 0)
+    apply(mut t, "absent", Options {})
+    assert render(t, 0, 200, 120, Options {}).tiles.is_empty()
+    apply(mut t, "", Options {})
     assert t.dirs[0].bytes == 110
-    assert category("x.PNG") == category("x.png")
+    let colors = palette(scheme(Options {})) ?? Map.new<str,u32>()
+    assert shade(Entry { name: "x.PNG", size: 1 }, Options {}, colors) == 0x46d6bf
 }
 
 test "two proportional rectangles in landscape and portrait" {
@@ -31,9 +32,9 @@ test "two proportional rectangles in landscape and portrait" {
         Entry { name: "a", size: 75 },
         Entry { name: "b", size: 25 }
     ] })
-    filter(mut t, "", 0)
+    apply(mut t, "", Options {})
     for w in [100i32, 200i32] {
-        let c = render(t, 0, w, 300 - w)
+        let c = render(t, 0, w, 300 - w, Options {})
         assert c.tiles.len() == 2
         let a = c.tiles[0].rect
         let b = c.tiles[1].rect
@@ -50,7 +51,7 @@ test "long drive and UNC search patterns" {
 }
 
 test "system directory enumeration reports missing root" {
-    provide { Disk } {
+    provide { Disk, Progress, std.tasks.PoolTasks } {
         let result = scan("?:\\invalid")
         assert result.failed
     }
@@ -60,10 +61,10 @@ test "many small files stay inside the viewport without overlap" {
     let t = Tree {}
     t.dirs.push(Folder { path: "." })
     for i in 1..=500u64 {
-        t.dirs[0].items.push(Entry { name: "f$i", size: i, color: 0x56baff })
+        t.dirs[0].items.push(Entry { name: "f$i", size: i })
     }
-    filter(mut t, "", 0)
-    let c = render(t, 0, 160, 90)
+    apply(mut t, "", Options {})
+    let c = render(t, 0, 160, 90, Options {})
     assert c.tiles.len() > 100
     let used = Vec.filled<bool>(160 * 90, false)
     for tile in c.tiles {
@@ -83,4 +84,139 @@ test "IEC size formatting" {
     assert human(0) == "0 Б"
     assert human(1536) == "1,5 КиБ"
     assert human(1073741824) == "1,0 ГиБ"
+}
+
+test "wildcards count Unicode scalars and backtrack" {
+    assert glob("*.p?g", "ёж.png")
+    assert glob("a*bc*d?", "abcbcddd")
+    assert glob("?.txt", "🍏.txt")
+    assert !glob("??.txt", "я.txt")
+    assert glob("*", "")
+    assert !glob("abc", "abcd")
+}
+
+test "compound rules, hidden files, ascending sort and virtual disk space" {
+    let t = Tree {}
+    t.dirs.push(Folder { path: ".", items: [
+        Entry { name: "cat.PNG", size: 512, modified: 200 },
+        Entry { name: "error.png", size: 1024, modified: 201 },
+        Entry { name: "other.jpg", size: 1000, modified: 199 },
+        Entry { name: "old.jpg", size: 100, modified: 9 },
+        Entry { name: "private.jpg", size: 2000, attrs: 2, modified: 199 },
+        Entry { name: "space", size: 3000, space: true }
+    ] })
+    let o = Options { hidden: false, free: true, rules: Rules { enabled: true, include: "*.png;*.jpg",
+        exclude: "e*.png", minimum: 512, maximum: 2048, after: 199, before: 201 }, ascending: true }
+    apply(mut t, "", o)
+    assert t.dirs[0].bytes == 1512 && t.dirs[0].files == 2
+    assert t.dirs[0].items[0].name == "cat.PNG"
+    assert t.dirs[0].items[2].visible == 0
+    o.rules.enabled = false
+    apply(mut t, "", o)
+    assert t.dirs[0].bytes == 5636 && t.dirs[0].files == 4
+    apply(mut t, "other", o)
+    assert t.dirs[0].bytes == 1000
+}
+
+test "formats, schemes and validation" {
+    assert amount("8M") == 8388608 && amount("1g") == 1073741824
+    assert amount("-1") == std.u64.MAX
+    assert !valid_rules(Rules { minimum: 10, maximum: 1 })
+    assert !valid_options(Options { depth: 0 })
+    assert palette("jpg 256 0 0").is_none()
+    let o = Options { scheme: "PNG 1 2 3", sort: 2, history: ["X:\\Данные"] }
+    let p = palette(o.scheme) ?? Map.new<str,u32>()
+    assert shade(Entry { name: "test.Png", size: 1 }, o, p) == 0x010203
+    let saved = std.json.decode<Options>(std.json.encode(o)) ?? Options {}
+    assert saved.sort == 2 && saved.history.len() == 1 && saved.scheme == o.scheme
+}
+
+test "offline XML and TRE roundtrip with dates, nested Unicode and escaped names" {
+    provide { Win } {
+        let input = "<node name=\"X:\\\"><node name=\"A &amp; B\"><leaf name=\"ёж.jpg\" size=\"43\" moddate=\"2025-02-18 09:10:11\"/></node></node>"
+        let t = parse_tree(input) ?? Tree {}
+        assert t.dirs.len() == 2 && t.offline
+        apply(mut t, "", Options {})
+        assert t.dirs[0].bytes == 43
+        for tre in [false,true] {
+            let again = parse_tree(snapshot(t, 0, tre)) ?? Tree {}
+            assert again.offline && again.dirs.len() == 2
+            assert again.dirs[1].path == "X:\\A & B"
+            assert again.dirs[1].items[0].name == "ёж.jpg"
+            assert again.dirs[1].items[0].size == 43
+            assert day(again.dirs[1].items[0].modified) == "2025-02-18"
+        }
+        assert date_value("2025-02-29", false) == std.u64.MAX
+        assert parse_tree("<node name=\"x\">").is_none()
+        assert parse_tree("<!DOCTYPE node><node name=\"x\"/>").is_none()
+        assert parse_tree("<node name=\"x\"><leaf name=\"f\" size=\"-2\"/></node>").is_none()
+    }
+}
+
+test "map depth, flat strips and BMP dimensions" {
+    let t = Tree {}
+    t.dirs.push(Folder { path: ".", items: [Entry { name: "nested", size: 0, child: 1 }] })
+    t.dirs.push(Folder { path: "nested", items: [Entry { name: "a", size: 10 }, Entry { name: "b", size: 10 }] })
+    apply(mut t, "", Options {})
+    let shallow = render(t,0,120,80,Options { depth: 1 })
+    assert shallow.tiles.len() == 1 && shallow.tiles[0].dir == 0
+    let deep = render(t,0,120,80,Options { mode: 2 })
+    assert deep.tiles.len() == 2 && deep.tiles[0].rect.h == 39
+    let bmp = bitmap(deep)
+    assert bmp.len() == 54 + 120*80*4 && bmp[0] == 66 && bmp[1] == 77
+    assert bmp[18] == 120 && bmp[22] == 80
+}
+
+test "date sort, zero area tail and reversible hidden subtree" {
+    let t = Tree {}
+    t.dirs.push(Folder { path: "X:\\", items: [
+        Entry { name: "new", size: 10, created: 30 },
+        Entry { name: "old", size: 30, created: 1 },
+        Entry { name: "hidden", size: 0, attrs: 18, child: 1 },
+        Entry { name: "zero", size: 0, created: 100 }
+    ] })
+    t.dirs.push(Folder { path: "X:\\hidden", items: [Entry { name: "child", size: 680 }] })
+    apply(mut t, "", Options { hidden: false, sort: 3 })
+    assert t.dirs[0].bytes == 40 && t.dirs[0].items[0].name == "new"
+    assert t.dirs[0].items[2].visible == 0
+    apply(mut t, "", Options {})
+    assert t.dirs[0].bytes == 720 && t.dirs[0].folders == 1
+    assert locate(t, "x:\\HIDDEN") == 1
+}
+
+test "legacy tree attributes and subtree selection" {
+    provide { Win } {
+        let sample = "<node>\n< nname =\"folder\">\n< leaf >\n< lname=\"a.jpg\">\n< lsize=\"400\">\n< ltype=\"32\">\n< /leaf >\n</node>\n</end >"
+        let parsed = parse_tree(sample) ?? Tree {}
+        assert parsed.offline && parsed.dirs.len() == 1
+        assert parsed.dirs[0].items[0].attrs == 32 && parsed.dirs[0].items[0].size == 400
+        let input = "<node name=\"root\"><node name=\"sub\"><leaf name=\"b\" size=\"9\"/></node><leaf name=\"a\" size=\"3\"/></node>"
+        let t = parse_tree(input) ?? Tree {}
+        apply(mut t, "", Options {})
+        let sub = parse_tree(snapshot(t, 1, false)) ?? Tree {}
+        assert sub.dirs.len() == 1 && sub.dirs[0].items.len() == 1 && sub.dirs[0].items[0].name == "b"
+    }
+}
+
+test "zero and subpixel percentages stay distinct" {
+    assert percent(0, 100) == "0,0%"
+    assert percent(1, 1000000) == "<0,1%"
+    assert percent(50, 200) == "25,0%"
+    assert percent(50, 0) == "—"
+}
+
+test "mask filters can be disabled separately without losing the source" {
+    let t = Tree {}
+    t.dirs.push(Folder { path: ".", items: [
+        Entry { name: "a.jpg", size: 3 }, Entry { name: "b.png", size: 7 }
+    ] })
+    let o = Options { rules: Rules { enabled: true, include: "*.png", exclude: "b.*" } }
+    apply(mut t, "", o)
+    assert t.dirs[0].files == 0
+    o.rules.use_exclude = false
+    apply(mut t, "", o)
+    assert t.dirs[0].bytes == 7
+    o.rules.use_include = false
+    apply(mut t, "", o)
+    assert t.dirs[0].bytes == 10 && o.rules.include == "*.png"
 }
