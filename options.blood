@@ -20,6 +20,7 @@ struct Rules {
 struct Options {
     window_w: i32 = 0
     window_h: i32 = 0
+    language: u64 = 0
     theme: u64 = 0
     favorites: Vec<str> = []
     unchanged: bool = true
@@ -60,7 +61,7 @@ fn valid_rules(r: Rules) -> bool {
 }
 
 fn valid_options(o: Options) -> bool {
-    o.panel <= 1200 && o.theme <= 2 && o.keep <= 10 && o.favorites.len() <= 20 && o.mode <= 2 && o.depth >= 1 && o.depth <= 128 && o.sort <= 4 && o.height <= 400 &&
+    o.language <= 2 && o.panel <= 1200 && o.theme <= 2 && o.keep <= 10 && o.favorites.len() <= 20 && o.mode <= 2 && o.depth >= 1 && o.depth <= 128 && o.sort <= 4 && o.height <= 400 &&
     o.scale <= 100 && o.selection <= 2 && o.history.len() <= 12 && valid_rules(o.rules)
 }
 
@@ -136,21 +137,21 @@ fn order(a: Entry, b: Entry, key: u64) -> Ordering {
 
 struct Group { title: str, extensions: str, rgb: u32 }
 
-fn groups() -> Vec<Group> {
+fn groups(ru: bool) -> Vec<Group> {
     [
-        Group { title: "Видео и аудио", extensions: "mp4 mov mkv avi webm wav flac mp3 ogg", rgb: 0x9485ff },
-        Group { title: "Изображения", extensions: "jpg jpeg png gif webp bmp psd tif svg", rgb: 0x46d6bf },
-        Group { title: "Архивы", extensions: "zip 7z rar gz tar iso zst", rgb: 0xf8af61 },
-        Group { title: "Программы", extensions: "exe dll msi sys pdb lib", rgb: 0x559cf8 },
-        Group { title: "Документы", extensions: "doc docx pdf txt xls xlsx pptx md csv", rgb: 0xef7995 },
-        Group { title: "Прочее", extensions: "", rgb: 0x8299b4 }
+        Group { title: tr(ru, "Video and audio", "Видео и аудио"), extensions: "mp4 mov mkv avi webm wav flac mp3 ogg", rgb: 0x9485ff },
+        Group { title: tr(ru, "Images", "Изображения"), extensions: "jpg jpeg png gif webp bmp psd tif svg", rgb: 0x46d6bf },
+        Group { title: tr(ru, "Archives", "Архивы"), extensions: "zip 7z rar gz tar iso zst", rgb: 0xf8af61 },
+        Group { title: tr(ru, "Programs", "Программы"), extensions: "exe dll msi sys pdb lib", rgb: 0x559cf8 },
+        Group { title: tr(ru, "Documents", "Документы"), extensions: "doc docx pdf txt xls xlsx pptx md csv", rgb: 0xef7995 },
+        Group { title: tr(ru, "Other", "Прочее"), extensions: "", rgb: 0x8299b4 }
     ]
 }
 
 fn scheme(o: Options) -> str {
     if !o.scheme.is_empty() { return o.scheme.clone() }
     let text = ""
-    for group in groups() {
+    for group in groups(false) {
         if group.extensions.is_empty() { continue }
         let c = group.rgb
         for ext in group.extensions.split(" ") {

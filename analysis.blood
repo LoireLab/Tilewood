@@ -12,11 +12,20 @@ struct Row {
 }
 
 fn extension(name: str) -> str {
-    std.text.ascii_lower_str(std.path.extension_in(.Windows,name) ?? "(без расширения)")
+    std.text.ascii_lower_str(std.path.extension_in(.Windows,name) ?? ".")
 }
 
-fn row_path(t: Tree, r: Row) -> str {
-    if r.virtual { return r.title.clone() }
+fn extension_label(key: str, ru: bool) -> str {
+    if key == "." { tr(ru, "(no extension)", "(без расширения)") } else { key.clone() }
+}
+
+fn entry_label(e: Entry, ru: bool) -> str {
+    if e.space { tr(ru, "Free space", "Свободно") } else { e.name.clone() }
+}
+
+fn row_path(t: Tree, r: Row, ru: bool) -> str {
+    if r.virtual { return extension_label(r.title,ru) }
+    if t.dirs[r.dir].items[r.index].space { return tr(ru, "Free space", "Свободно") }
     join(t.dirs[r.dir].path, t.dirs[r.dir].items[r.index].name)
 }
 
@@ -120,17 +129,17 @@ fn ranking(t: Tree, root: u64, mode: u64, now: u64) -> Vec<Row> {
     rows
 }
 
-fn delta_row(path: str, old: u64, current: u64, fresh: bool) -> Row {
+priv fn delta_row(path: str, old: u64, current: u64, fresh: bool, ru: bool) -> Row {
     let up = current > old
     let diff = if up { current-old } else { old-current }
-    let prefix = if fresh { "Новый  +" } else if up { "+" } else if diff == 0 { "" } else { "−" }
+    let prefix = if fresh { tr(ru, "New  +", "Новый  +") } else if up { "+" } else if diff == 0 { "" } else { "−" }
     let c = if fresh { 0x68aeffu32 } else if up { 0xf47782u32 }
         else if diff == 0 { 0x8591abu32 } else { 0x53d5a4u32 }
-    Row { virtual: true, title: path.clone(), detail: "$prefix${human(diff)}", score: diff, color: c }
+    Row { virtual: true, title: path.clone(), detail: "$prefix${human(diff, ru)}", score: diff, color: c }
 }
 
 // Aggregate by full file path. Renames are a removal plus an addition.
-fn changes(old: Tree, current: Tree, root: u64, include_same:bool) -> Vec<Row> {
+priv fn changes(old: Tree, current: Tree, root: u64, include_same:bool, ru:bool) -> Vec<Row> {
     let same=0u64
     let previous = Map.new<str,u64>()
     let start = locate(old,current.dirs[root].path)
@@ -149,15 +158,15 @@ fn changes(old: Tree, current: Tree, root: u64, include_same:bool) -> Vec<Row> {
             let was = previous.remove(path)
             let fresh = was.is_none()
             let size = was ?? 0
-            if fresh || size != e.visible { rows.push(delta_row(path,size,e.visible,fresh)) }
+            if fresh || size != e.visible { rows.push(delta_row(path,size,e.visible,fresh,ru)) }
             else { same+=size }
         }
     }
     if include_same && same>0 {
-        rows.push(Row {virtual:true,title:"Без изменений",score:same,detail:human(same),color:0x8591ab})
+        rows.push(Row {virtual:true,title:tr(ru, "Unchanged", "Без изменений"),score:same,detail:human(same, ru),color:0x8591ab})
     }
     for path in previous.keys_view() {
-        rows.push(delta_row(path,previous.get(path) ?? 0,0,false))
+        rows.push(delta_row(path,previous.get(path) ?? 0,0,false,ru))
     }
     rows.sort_by { a,b => b.score.cmp(a.score) }
     rows

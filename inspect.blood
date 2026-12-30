@@ -64,7 +64,7 @@ fn full(t: Tree, e: Candidate) -> str {
     join(t.dirs[e.dir].path,t.dirs[e.dir].items[e.k].name)
 }
 
-fn copies(t: Tree, root: u64) -> Copies needs { IO, Progress } {
+fn copies(t: Tree, root: u64, ru: bool) -> Copies needs { IO, Progress } {
     let result = Copies {}
     if t.offline { return result }
     let list = Vec.new<Candidate>()
@@ -123,7 +123,7 @@ fn copies(t: Tree, root: u64) -> Copies needs { IO, Progress } {
         for j in from..end {
             let e = list[j]
             if e.group > 0 {
-                result.rows.push(Row { dir:e.dir, index:e.k, score:e.group, detail:"№${e.group}   ${human(e.size)}" })
+                result.rows.push(Row { dir:e.dir, index:e.k, score:e.group, detail:if ru { "№${e.group}   ${human(e.size, ru)}" } else { "#${e.group}   ${human(e.size, ru)}" } })
             }
         }
         from = end

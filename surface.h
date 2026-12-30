@@ -75,17 +75,17 @@ void tw_hit(int id,int x,int y,int w,int h,const WCHAR *title) {
     used++;
     b->id=id;b->x=x;b->y=y;b->w=w;b->h=h;
     switch(id){
-        case 101:title=L"Назад";break;
-        case 102:title=L"Вперёд";break;
-        case 103:title=L"Вверх";break;
-        case 107:title=L"Оформление, история и наблюдение";break;
-        case 108:title=L"Обновить";break;
-        case 109:title=L"Избранное";break;
-        case 110:title=L"Ввести путь";break;
-        case 116:title=L"Новая вкладка";break;
-        case 117:title=L"Закрыть вкладку";break;
+        case 101:title=(russian ? L"Назад" : L"Back");break;
+        case 102:title=(russian ? L"Вперёд" : L"Forward");break;
+        case 103:title=(russian ? L"Вверх" : L"Up");break;
+        case 107:title=(russian ? L"Язык, оформление, история и наблюдение" : L"Language, appearance, history and monitoring");break;
+        case 108:title=(russian ? L"Обновить" : L"Refresh");break;
+        case 109:title=(russian ? L"Избранное" : L"Favorites");break;
+        case 110:title=(russian ? L"Ввести путь" : L"Enter path");break;
+        case 116:title=(russian ? L"Новая вкладка" : L"New tab");break;
+        case 117:title=(russian ? L"Закрыть вкладку" : L"Close tab");break;
     }
-    if(id>=300 && id<400) title=L"Подпапки";
+    if(id>=300 && id<400) title=(russian ? L"Подпапки" : L"Subfolders");
     WCHAR old[512];
     GetWindowTextW(b->hwnd,old,512);
     if(wcscmp(old,title)) SetWindowTextW(b->hwnd,title);

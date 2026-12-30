@@ -58,10 +58,14 @@ fn amount(s: str) -> u64 {
     n * scale
 }
 
-fn edit_rules(mut o: Options) needs { Win } {
+fn edit_rules(ru: bool, mut o: Options) needs { Win } {
     let r = o.rules.clone()
-    let spec = "Включать маски|Нет|Да\t${flag(r.use_include)}\nМаски через ;\t${r.include}\nИсключать маски|Нет|Да\t${flag(r.use_exclude)}\nИсключения через ;\t${r.exclude}\nРазмеры|Нет|Да\t${flag(r.use_size)}\nОт, байт или K/M/G\t${r.minimum}\nДо, 0 без ограничения\t${r.maximum}\nДаты|Нет|Да\t${flag(r.use_date)}\nВыбрать дату|Изменения|Создания|Доступа\t${r.date}\nС, ГГГГ-ММ-ДД\t${day(r.after)}\nПо, ГГГГ-ММ-ДД\t${day(r.before)}"
-    let .Some(text) = ask("Фильтры  ·  * — строка, ? — один символ", spec, 0) else { return }
+    let spec = if ru {
+        "Включать маски|Нет|Да\t${flag(r.use_include)}\nМаски через ;\t${r.include}\nИсключать маски|Нет|Да\t${flag(r.use_exclude)}\nИсключения через ;\t${r.exclude}\nРазмеры|Нет|Да\t${flag(r.use_size)}\nОт, байт или K/M/G\t${r.minimum}\nДо, 0 без ограничения\t${r.maximum}\nДаты|Нет|Да\t${flag(r.use_date)}\nВыбрать дату|Изменения|Создания|Доступа\t${r.date}\nС, ГГГГ-ММ-ДД\t${day(r.after)}\nПо, ГГГГ-ММ-ДД\t${day(r.before)}"
+    } else {
+        "Include patterns|No|Yes\t${flag(r.use_include)}\nInclude (separate with ;)\t${r.include}\nExclude patterns|No|Yes\t${flag(r.use_exclude)}\nExclude (separate with ;)\t${r.exclude}\nFilter by size|No|Yes\t${flag(r.use_size)}\nMin, bytes or K/M/G\t${r.minimum}\nMax, 0 for no limit\t${r.maximum}\nFilter by date|No|Yes\t${flag(r.use_date)}\nDate field|Modified|Created|Last accessed\t${r.date}\nFrom, YYYY-MM-DD\t${day(r.after)}\nTo, YYYY-MM-DD\t${day(r.before)}"
+    }
+    let .Some(text) = ask(tr(ru, "Filters  ·  * matches any text, ? matches one character", "Фильтры  ·  * — строка, ? — один символ"), spec, 0) else { return }
     let v = text.split("\n")
     if v.len() != 11 { return }
     let next = Rules { enabled: true, use_include: v[0] == "1", include: v[1].clone(),
@@ -70,34 +74,38 @@ fn edit_rules(mut o: Options) needs { Win } {
         after: date_value(v[9], false), before: date_value(v[10], true) }
     if valid_rules(next) && next.minimum != std.u64.MAX && next.maximum != std.u64.MAX {
         o.rules = move next
-    } else { info("Проверьте границы размеров и даты. Пример даты — 2026-01-31.") }
+    } else { info(tr(ru, "Check the size limits and dates. Use dates like 2026-01-31.", "Проверьте границы размеров и даты. Пример даты — 2026-01-31.")) }
 }
 
-fn edit_view(mut o: Options) needs { Win } {
-    let spec = "Карта|Квадраты с рельефом|Полосы с рельефом|Плоские полосы\t${o.mode}\nПервое деление полос|Вертикальное|Горизонтальное\t${flag(o.horizontal)}\nВысота, % (0–400)\t${o.height}\nМасштаб, % (0–100)\t${o.scale}\nГлубина (1–128)\t${o.depth}\nСортировка|Размер|Имя|Изменение|Создание|Доступ\t${o.sort}\nПорядок|По убыванию|По возрастанию\t${flag(o.ascending)}\nСкрытые объекты|Скрывать|Показывать\t${flag(o.hidden)}\nСвободное место|Скрывать|В корне без фильтров\t${flag(o.free)}\nПри выборе папки|Сканировать папку|Сканировать весь диск\t${flag(o.drive)}\nПри запуске|Стартовое окно|Последняя папка\t${flag(o.restore)}"
-    let .Some(text) = ask("Вид и сканирование", spec, 0) else { return }
+fn edit_view(ru: bool, mut o: Options) needs { Win } {
+    let spec = if ru {
+        "Карта|Квадраты с рельефом|Полосы с рельефом|Плоские полосы\t${o.mode}\nПервое деление полос|Вертикальное|Горизонтальное\t${flag(o.horizontal)}\nВысота, % (0–400)\t${o.height}\nМасштаб, % (0–100)\t${o.scale}\nГлубина (1–128)\t${o.depth}\nСортировка|Размер|Имя|Изменение|Создание|Доступ\t${o.sort}\nПорядок|По убыванию|По возрастанию\t${flag(o.ascending)}\nСкрытые объекты|Скрывать|Показывать\t${flag(o.hidden)}\nСвободное место|Скрывать|В корне без фильтров\t${flag(o.free)}\nПри выборе папки|Сканировать папку|Сканировать весь диск\t${flag(o.drive)}\nПри запуске|Стартовое окно|Последняя папка\t${flag(o.restore)}"
+    } else {
+        "Layout|Shaded squares|Shaded strips|Flat strips\t${o.mode}\nFirst split|Vertical|Horizontal\t${flag(o.horizontal)}\nHeight, % (0–400)\t${o.height}\nScale, % (0–100)\t${o.scale}\nDepth (1–128)\t${o.depth}\nSort by|Size|Name|Modified|Created|Last accessed\t${o.sort}\nOrder|Descending|Ascending\t${flag(o.ascending)}\nHidden items|Hide|Show\t${flag(o.hidden)}\nFree space|Hide|Show at root without filters\t${flag(o.free)}\nWhen opening a folder|Scan folder|Scan entire drive\t${flag(o.drive)}\nOn startup|Welcome screen|Last folder\t${flag(o.restore)}"
+    }
+    let .Some(text) = ask(tr(ru, "View and scanning", "Вид и сканирование"), spec, 0) else { return }
     let v = text.split("\n")
     if v.len() != 11 { return }
     let next = Options { mode: number(v[0]), horizontal: v[1] == "1", height: number(v[2]),
         scale: number(v[3]), depth: number(v[4]), sort: number(v[5]), ascending: v[6] == "1",
         hidden: v[7] == "1", free: v[8] == "1", drive: v[9] == "1", restore: v[10] == "1",
         ..o.clone() }
-    if valid_options(next) { o = move next } else { info("Проверьте диапазоны высоты, масштаба и глубины.") }
+    if valid_options(next) { o = move next } else { info(tr(ru, "Check the height, scale and depth limits.", "Проверьте диапазоны высоты, масштаба и глубины.")) }
 }
 
-fn set_scheme(mut o: Options, source: str) needs { Win } {
+fn set_scheme(ru: bool, mut o: Options, source: str) needs { Win } {
     if palette(source).is_none() || source.len() > 30000 {
-        info("Каждая строка содержит расширение и три компонента от 0 до 255. Например, PNG 70 214 191.")
+        info(tr(ru, "Each line needs an extension and three RGB values from 0 to 255. For example, PNG 70 214 191.", "Каждая строка содержит расширение и три компонента от 0 до 255. Например, PNG 70 214 191."))
         return
     }
     o.scheme = source.replace("\r", "")
     o.colors = true
 }
 
-fn write_data(path: str, data: [u8]) needs { Win, std.sys.Fs } {
+fn write_data(ru: bool, path: str, data: [u8]) needs { Win, std.sys.Fs } {
     if !path.is_empty() {
         let result = try std.sys.Fs.write_atomic(path, data)
-        if result.is_err() { info("Не удалось записать файл. Проверьте права и свободное место.") }
+        if result.is_err() { info(tr(ru, "Could not save the file. Check permissions and available space.", "Не удалось записать файл. Проверьте права и свободное место.")) }
     }
 }
 
@@ -107,12 +115,17 @@ fn read_data(path: str, limit: u64) -> str needs { std.sys.Fs } {
 }
 
 fn preferences(mut a: App, menu: i32) needs { Win, std.sys.Fs } {
+    let ru = a.ru
     let o = a.opts.clone()
-    if menu == 16 { edit_rules(mut o) }
-    else if menu == 17 { edit_view(mut o) }
+    if menu == 16 { edit_rules(ru, mut o) }
+    else if menu == 17 { edit_view(ru, mut o) }
     else if menu == 1 {
-        let id = Win.menu(wide("Настроить фильтры…\tF3\n${check(o.rules.enabled)}Применять фильтры\nСбросить фильтры и поиск\n-\nОткрыть фильтр…\nСохранить фильтр…"), 300, 54)
-        if id == 1 { edit_rules(mut o) }
+        let id = Win.menu(wide(if ru {
+            "Настроить фильтры…\tF3\n${check(o.rules.enabled)}Применять фильтры\nСбросить фильтры и поиск\n-\nОткрыть фильтр…\nСохранить фильтр…"
+        } else {
+            "Edit filters…\tF3\n${check(o.rules.enabled)}Apply filters\nClear filters and search\n-\nOpen filter…\nSave filter…"
+        }), 300, 54)
+        if id == 1 { edit_rules(ru, mut o) }
         if id == 2 { o.rules.enabled = !o.rules.enabled }
         if id == 3 {
             o.rules = Rules {}
@@ -125,23 +138,31 @@ fn preferences(mut a: App, menu: i32) needs { Win, std.sys.Fs } {
             let file = choose("json", false)
             if !file.is_empty() {
                 let .Some(r) = (try std.json.decode<Rules>(read_data(file, 65536))).ok() else {
-                    info("Некорректный фильтр")
+                    info(tr(ru, "Invalid filter file", "Некорректный фильтр"))
                     return
                 }
                 if !valid_rules(r) {
-                    info("Проверьте границы фильтра")
+                    info(tr(ru, "Check the filter limits.", "Проверьте границы фильтра"))
                     return
                 }
                 o.rules = move r
             }
         }
-        if id == 5 { write_data(choose("json", true), std.json.encode(o.rules)) }
+        if id == 5 { write_data(ru, choose("json", true), std.json.encode(o.rules)) }
     } else {
-        let id = Win.menu(wide("Вид и сканирование…\tF4\nВыделение и подсказки…\nЦвет файла…\nЦвет папки…\n-\n${check(o.colors)}Цвета расширений\nИзменить схему…\nЗагрузить .col…\nСохранить .col…\nВернуть исходные цвета\nВыбрать цвет расширения…"), 405, 54)
-        if id == 1 { edit_view(mut o) }
+        let id = Win.menu(wide(if ru {
+            "Вид и сканирование…\tF4\nВыделение и подсказки…\nЦвет файла…\nЦвет папки…\n-\n${check(o.colors)}Цвета расширений\nИзменить схему…\nЗагрузить .col…\nСохранить .col…\nВернуть исходные цвета\nВыбрать цвет расширения…"
+        } else {
+            "View and scanning…\tF4\nSelection and tooltips…\nFile color…\nFolder color…\n-\n${check(o.colors)}Color by extension\nEdit color scheme…\nLoad .col…\nSave .col…\nRestore default colors\nChoose extension color…"
+        }), 405, 54)
+        if id == 1 { edit_view(ru, mut o) }
         if id == 2 {
-            let spec = "Выделить|Только файл|Базовую папку|Папку файла|Весь путь\t${o.selection}\nРазмер в подсказке|Нет|Да\t${flag(o.show_size)}"
-            if ask("Выделение", spec, 0) is .Some(value) {
+            let spec = if ru {
+                "Выделить|Только файл|Базовую папку|Папку файла|Весь путь\t${o.selection}\nРазмер в подсказке|Нет|Да\t${flag(o.show_size)}"
+            } else {
+                "Highlight|File only|Top-level folder|Parent folder|Full path\t${o.selection}\nShow size in tooltip|No|Yes\t${flag(o.show_size)}"
+            }
+            if ask(tr(ru, "Selection", "Выделение"), spec, 0) is .Some(value) {
                 let fields = value.split("\n")
                 if fields.len() == 2 {
                     o.selection = number(fields[0])
@@ -157,22 +178,23 @@ fn preferences(mut a: App, menu: i32) needs { Win, std.sys.Fs } {
         }
         if id == 5 { o.colors = !o.colors }
         if id == 6 {
-            let spec = "Расширение и RGB, по одной строке. Например, JPG 70 214 191\t${scheme(o).replace("\n", "\r\n")}"
-            if ask("Цвета расширений", spec, 1) is .Some(value) { set_scheme(mut o, value) }
+            let label = tr(ru, "Extension and RGB values, one per line. Example: JPG 70 214 191", "Расширение и RGB, по одной строке. Например, JPG 70 214 191")
+            let spec = "$label\t${scheme(o).replace("\n", "\r\n")}"
+            if ask(tr(ru, "Extension colors", "Цвета расширений"), spec, 1) is .Some(value) { set_scheme(ru, mut o, value) }
         }
         if id == 7 {
             let path = choose("col", false)
             if !path.is_empty() {
                 let text = read_data(path, 65536)
-                if text.is_empty() { info("Не удалось прочитать схему") } else { set_scheme(mut o, text) }
+                if text.is_empty() { info(tr(ru, "Could not read the color scheme.", "Не удалось прочитать схему")) } else { set_scheme(ru, mut o, text) }
             }
         }
-        if id == 8 { write_data(choose("col", true), scheme(o)) }
+        if id == 8 { write_data(ru, choose("col", true), scheme(o)) }
         if id == 10 {
-            if ask("Цвет расширения", "Расширение без точки\t", 0) is .Some(name) {
+            if ask(tr(ru, "Extension color", "Цвет расширения"), tr(ru, "Extension without the dot\t", "Расширение без точки\t"), 0) is .Some(name) {
                 let ext = std.text.ascii_lower_str(name.trim())
                 if ext.is_empty() || ext.contains(".") || std.text.split_whitespace(ext).len() != 1 {
-                    info("Укажите одно расширение без точки.")
+                    info(tr(ru, "Enter one extension without the dot.", "Укажите одно расширение без точки."))
                     return
                 }
                 let colors = scheme(o)
@@ -185,7 +207,7 @@ fn preferences(mut a: App, menu: i32) needs { Win, std.sys.Fs } {
                         let cells = std.text.split_whitespace(row)
                         if !cells.is_empty() && std.text.ascii_lower_str(cells[0]) != ext { text.push("$row\n") }
                     }
-                    set_scheme(mut o, text)
+                    set_scheme(ru, mut o, text)
                 }
             }
         }

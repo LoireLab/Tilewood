@@ -80,10 +80,35 @@ test "many small files stay inside the viewport without overlap" {
     }
 }
 
+test "English formatting and locale-independent filter keys" {
+    assert human(0,false) == "0 B"
+    assert human(1536,false) == "1.5 KiB"
+    assert human(1073741824,false) == "1.0 GiB"
+    assert percent(1,1000000,false) == "<0.1%"
+    assert percent(50,200,false) == "25.0%"
+    assert groups(false)[0].title == "Video and audio"
+    assert extension_label(extension("README"),false) == "(no extension)"
+    assert extension_label(extension("README"),true) == "(без расширения)"
+    assert entry_label(Entry { name:"Свободно", size:1 },false) == "Свободно"
+    assert entry_label(Entry { name:"", size:1, space:true },false) == "Free space"
+    assert delta_row("test",0,1536,true,false).detail == "New  +1.5 KiB"
+}
+
+test "language preference and existing profiles" {
+    let saved = std.json.encode(Options { language: 2, sort: 3 })
+    let current = std.json.decode<Options>(saved) ?? Options {}
+    assert current.language == 2 && current.sort == 3
+    let legacy = saved.replace("\"language\":2,", "")
+    assert !legacy.contains("language")
+    let restored = std.json.decode<Options>(legacy) ?? Options {}
+    assert restored.language == 0 && restored.sort == 3
+    assert !valid_options(Options { language: 3 })
+}
+
 test "IEC size formatting" {
-    assert human(0) == "0 Б"
-    assert human(1536) == "1,5 КиБ"
-    assert human(1073741824) == "1,0 ГиБ"
+    assert human(0, true) == "0 Б"
+    assert human(1536, true) == "1,5 КиБ"
+    assert human(1073741824, true) == "1,0 ГиБ"
 }
 
 test "wildcards count Unicode scalars and backtrack" {
@@ -199,10 +224,10 @@ test "legacy tree attributes and subtree selection" {
 }
 
 test "zero and subpixel percentages stay distinct" {
-    assert percent(0, 100) == "0,0%"
-    assert percent(1, 1000000) == "<0,1%"
-    assert percent(50, 200) == "25,0%"
-    assert percent(50, 0) == "—"
+    assert percent(0, 100, true) == "0,0%"
+    assert percent(1, 1000000, true) == "<0,1%"
+    assert percent(50, 200, true) == "25,0%"
+    assert percent(50, 0, true) == "—"
 }
 
 test "mask filters can be disabled separately without losing the source" {
@@ -239,14 +264,14 @@ test "portable cache validates bytes and restores metadata offline" {
 }
 
 test "the six category predicates agree with the palette" {
-    let kinds=groups()
+    let kinds=groups(true)
     for i in 0..kinds.len() {
         for ext in std.text.split_whitespace(kinds[i].extensions) {
             assert kind_of("file.$ext").to_u64()==i
         }
     }
     assert kind_of("фото.PnG")==1 && kind_of("a.tar.GZ")==2 && kind_of("undotted")==5
-    assert extension("D:\\folder.1\\noext")=="(без расширения)"
+    assert extension("D:\\folder.1\\noext")=="."
 }
 
 test "legend, extension and allocation share the same filtered data" {
@@ -305,11 +330,11 @@ test "file deltas keep direction, removals and additions" {
     ]}]}
     apply(mut old,"",Options {})
     apply(mut next,"",Options {})
-    let items=changes(old,next,0,false)
+    let items=changes(old,next,0,false, true)
     assert items.len()==4 && items[0].color==0x68aeff && items[1].score==60
     assert items[2].color==0x53d5a4 && items[3].color==0xf47782
-    assert changes(next,next,0,false).is_empty()
-    assert changes(next,next,0,true)[0].score==next.dirs[0].bytes
+    assert changes(next,next,0,false, true).is_empty()
+    assert changes(next,next,0,true, true)[0].score==next.dirs[0].bytes
 }
 
 test "reports quote CSV and encode UTF-8 JSON" {

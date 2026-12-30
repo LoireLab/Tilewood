@@ -82,6 +82,7 @@ void tw_close(uintptr_t handle) {
 }
 
 static HWND win, search;
+static int russian;
 static HDC frame;
 static HBITMAP bitmap;
 static HFONT fonts[4];
@@ -315,6 +316,17 @@ static void dispatch(MSG *m) {
     DispatchMessageW(m);
 }
 
+int tw_language(int mode) {
+    russian = mode == 2 || (mode == 0 && PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN);
+    IAccPropServices *acc=NULL;
+    if(SUCCEEDED(CoCreateInstance(&CLSID_AccPropServices,NULL,CLSCTX_INPROC_SERVER,&IID_IAccPropServices,(void**)&acc))){
+        IAccPropServices_SetHwndPropStr(acc,search,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_NAME,(russian ? L"Поиск файлов" : L"Search files"));
+        IAccPropServices_Release(acc);
+    }
+    SendMessageW(search,EM_SETCUEBANNER,TRUE,(LPARAM)(russian ? L"Поиск   Ctrl+F" : L"Search   Ctrl+F"));
+    return russian;
+}
+
 int tw_init(void) {
     ui_thread=GetCurrentThreadId();
     // Earlier Windows 10 builds don't export these newer DPI entry points.
@@ -346,15 +358,9 @@ int tw_init(void) {
             DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     search = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
         0, 0, 180, 22, win, NULL, wc.hInstance, NULL);
-    IAccPropServices *acc=NULL;
-    if(SUCCEEDED(CoCreateInstance(&CLSID_AccPropServices,NULL,CLSCTX_INPROC_SERVER,&IID_IAccPropServices,(void**)&acc))){
-        IAccPropServices_SetHwndPropStr(acc,search,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_NAME,L"Поиск файлов");
-        IAccPropServices_Release(acc);
-    }
     SendMessageW(search, WM_SETFONT, (WPARAM)fonts[0], FALSE);
     SendMessageW(search, EM_SETLIMITTEXT, 255, 0);
     DragAcceptFiles(win,TRUE);
-    SendMessageW(search,EM_SETCUEBANNER,TRUE,(LPARAM)L"Поиск   Ctrl+F");
     if(SUCCEEDED(CoCreateInstance(&CLSID_TaskbarList,NULL,CLSCTX_INPROC_SERVER,&IID_ITaskbarList3,(void**)&taskbar)))
         ITaskbarList3_HrInit(taskbar);
     ShowWindow(win, SW_SHOW);
@@ -405,7 +411,7 @@ static void pump(void) {
     if(now-started<65) return;
     started=now;
     WCHAR title[160];
-    swprintf(title,160,L"Tilewood   |   Обработано %llu    %llu МиБ    [Esc]",scanned_files,scanned_bytes>>20);
+    swprintf(title,160,(russian ? L"Tilewood   |   Обработано %llu    %llu МиБ    [Esc]" : L"Tilewood   |   Files scanned: %llu    %llu MiB    [Esc]"),scanned_files,scanned_bytes>>20);
     SetWindowTextW(win,title);
 }
 void tw_wake(void) { if(win) PostMessageW(win,WM_NULL,0,0); }

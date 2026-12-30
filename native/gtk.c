@@ -3,6 +3,13 @@
 #include <sys/inotify.h>
 #include "posix.h"
 
+static int russian;
+int tw_language(int mode){
+    const char *lang = g_get_language_names()[0];
+    russian = mode == 2 || (mode == 0 && !strncmp(lang,"ru",2) &&
+        (!lang[2] || strchr("_-.@",lang[2])));
+    return russian;
+}
 static GtkWidget *window,*canvas,*search;
 static cairo_surface_t *frame;
 static cairo_t *dc;
@@ -25,7 +32,7 @@ static int output(const char *text,U *out,size_t cap){
 static void step(void){while(gtk_events_pending())gtk_main_iteration_do(FALSE);}
 static void title(uint64_t files,uint64_t bytes){
     char text[160];
-    snprintf(text,sizeof text,"Tilewood    ·    %llu файлов    ·    %llu МиБ    ·    Esc",(unsigned long long)files,(unsigned long long)(bytes>>20));
+    snprintf(text,sizeof text,(russian ? "Tilewood    ·    %llu файлов    ·    %llu МиБ    ·    Esc" : "Tilewood    ·    Files: %llu    ·    %llu MiB    ·    Esc"),(unsigned long long)files,(unsigned long long)(bytes>>20));
     gtk_window_set_title(GTK_WINDOW(window),busy?text:"Tilewood");
     gtk_widget_set_sensitive(search,!busy);
 }
@@ -270,8 +277,9 @@ int tw_watch(const U *path){
 int tw_change(U *out,size_t n){return 0;}
 static int choose(GtkFileChooserAction action,const char *ext,U *out,size_t cap){
     int save=action==GTK_FILE_CHOOSER_ACTION_SAVE;
-    GtkWidget *dialog=gtk_file_chooser_dialog_new(save?"Сохранить":"Открыть",GTK_WINDOW(window),action,
-        "Отмена",GTK_RESPONSE_CANCEL,save?"Сохранить":"Открыть",GTK_RESPONSE_ACCEPT,NULL);
+    const char *verb=save ? (russian ? "Сохранить" : "Save") : (russian ? "Открыть" : "Open");
+    GtkWidget *dialog=gtk_file_chooser_dialog_new(verb,GTK_WINDOW(window),action,
+        (russian ? "Отмена" : "Cancel"),GTK_RESPONSE_CANCEL,verb,GTK_RESPONSE_ACCEPT,NULL);
     GtkFileChooser *fc=GTK_FILE_CHOOSER(dialog);
     if(ext){
         char pattern[40];snprintf(pattern,sizeof pattern,"*.%s",ext);
@@ -317,14 +325,14 @@ int tw_action(int action,const U *path,uint64_t modified,uint64_t bytes){
     if(action==2){
         struct stat st;
         if(!lstat(s,&st)){
-            gchar *text=g_strdup_printf("%s\n%lld Б\n%lld Б на диске",s,(long long)st.st_size,(long long)st.st_blocks*512);
+            gchar *text=g_strdup_printf((russian ? "%s\n%lld Б\n%lld Б на диске" : "%s\n%lld B\n%lld B on disk"),s,(long long)st.st_size,(long long)st.st_blocks*512);
             info(text);g_free(text);ok=1;
         }
     }
     free(s);return ok?1:-1;
 }
 int tw_color(unsigned value){
-    GtkWidget *d=gtk_color_chooser_dialog_new("Цвет",GTK_WINDOW(window));
+    GtkWidget *d=gtk_color_chooser_dialog_new((russian ? "Цвет" : "Color"),GTK_WINDOW(window));
     GdkRGBA c={((value>>16)&255)/255.,((value>>8)&255)/255.,(value&255)/255.,1};
     gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(d),&c);
     int result=-1;
@@ -362,7 +370,7 @@ int tw_menu(const U *lines,int x,int y){
 }
 int tw_form(const U *heading,const U *spec,int mode,U *out,size_t cap){
     char *head=utf8(heading),*text=utf8(spec),*state=NULL;
-    GtkWidget *d=gtk_dialog_new_with_buttons(head,GTK_WINDOW(window),GTK_DIALOG_MODAL,"Отмена",GTK_RESPONSE_CANCEL,"Применить",GTK_RESPONSE_OK,NULL);
+    GtkWidget *d=gtk_dialog_new_with_buttons(head,GTK_WINDOW(window),GTK_DIALOG_MODAL,(russian ? "Отмена" : "Cancel"),GTK_RESPONSE_CANCEL,(russian ? "Применить" : "Apply"),GTK_RESPONSE_OK,NULL);
     GtkWidget *grid=gtk_grid_new(),*inputs[16];
     gtk_grid_set_row_spacing(GTK_GRID(grid),6);gtk_grid_set_column_spacing(GTK_GRID(grid),14);
     gtk_container_set_border_width(GTK_CONTAINER(grid),14);

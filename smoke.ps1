@@ -24,7 +24,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
         let t=scan(args[0])
         apply(mut t,"",Options {})
         if t.dirs[0].files!=4 || t.dirs[0].bytes!=131072 { return 2 }
-        let group=copies(t,0)
+        let group=copies(t,0,false)
         if group.sets!=1 || group.rows.len()!=2 || group.skipped!=0 { return 3 }
         if !measure(mut t) || t.unknown!=0 { return 4 }
         t.metric=1

@@ -4,7 +4,7 @@
 
 [Download for Windows or Linux](https://github.com/LoireLab/Tilewood/releases/latest) · [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [Build from source](#build-from-source) · [Русская инструкция](README.ru.md)
 
-> The interface is currently in Russian. Press **Ctrl+O** to open a folder. The [control guide](#quick-start) translates the main buttons.
+> **English and Russian** · Tilewood follows your system language, defaulting to English outside Russian locales. Choose **••• → Language / Язык** to switch without restarting.
 
 ![Tilewood on Windows showing a sample Studio folder. Forest.mp4 is the largest file at 245 MiB.](preview.png)
 
@@ -16,13 +16,13 @@ The Studio folder grew by **48 MiB** even though `Archive.zip` got **123 MiB sma
 
 ![Comparison of two Studio scans in dark mode. Green shows the smaller archive, red the larger video, blue the new export and gray the unchanged files.](docs/compare.png)
 
-To try this, press **Ctrl+S** to save an XML snapshot outside the folder. Later, press **F5** to rescan, then choose **Сравнить** and open the earlier snapshot. Use logical sizes and the same filters both times. Tilewood matches full paths, so a rename appears as a removal and an addition.
+To try this, press **Ctrl+S** to save an XML snapshot outside the folder. Later, press **F5** to rescan, then choose **Compare** and open the earlier snapshot. Use logical sizes and the same filters both times. Tilewood matches full paths, so a rename appears as a removal and an addition.
 
 ## Downloads
 
 Extract the [release archive](https://github.com/LoireLab/Tilewood/releases/latest) to a writable folder. No installer or compiler is required.
 
-| Platform | Run | Tested with v1.1.0 |
+| Platform | Run | Tested with v1.2.0 |
 | --- | --- | --- |
 | Windows x64 | `Tilewood.exe` | Windows 10 Pro 22H2, build 19045. The executable is unsigned. |
 | Linux x86_64 | `./Tilewood` | Debian 12 in Docker |
@@ -32,31 +32,35 @@ Extract the [release archive](https://github.com/LoireLab/Tilewood/releases/late
 
 **Linux.** Requires a graphical session, GTK 3 and glibc 2.34 or later. The scanner skips symbolic links, special files, non-UTF-8 names and other devices. Scan each volume separately. GTK watches only the selected directory. Press **F5** after changes in subfolders. Moving files to the trash is disabled.
 
-**macOS.** The experimental AppKit port targets Apple Silicon. No verified macOS build is available for v1.1.0.
+**macOS.** The experimental AppKit port targets Apple Silicon. No verified macOS build is available for v1.2.0.
 
 ## Quick start
 
-1. Press **Ctrl+O** (**Открыть**) and pick a drive or folder. Hover over a tile to see its path. Double-click to go deeper, press **Backspace** to go up or **Home** to return to the root.
+1. Press **Ctrl+O** (**Open**) and pick a drive or folder. Hover over a tile to see its path. Double-click to go deeper, press **Backspace** to go up or **Home** to return to the root.
 2. Press **Ctrl+F** to search by name, or **F3** to filter by pattern, size and date. Try `*.png;*.jpg` with a minimum size of `5M`. Search, filters and rankings reuse the scan in memory.
-3. Choose **Подборки** for the largest files, old files, empty folders or a breakdown by extension. Check the skipped count before treating a folder as empty.
+3. Choose **Rankings** for the largest files, old files, empty folders or a breakdown by extension. Check the skipped count before treating a folder as empty.
 
 | Button | What it does | Shortcut |
 | --- | --- | --- |
-| Открыть | Open a folder or enter a path | Ctrl+O / Ctrl+L |
-| Карта | Return to the treemap | |
-| Поиск | Search names | Ctrl+F |
-| Фильтры | Filter by name, size or date | F3 |
-| Вид | Change layout, shading, colors and sorting | F4 |
-| Файл | Save a snapshot or export data and images | Ctrl+S saves XML |
-| Сравнить | Compare with an earlier snapshot | |
-| Размер | Switch between logical, allocated and unique allocated space | |
-| Дубликаты | Check the current selection for identical files | Esc cancels |
+| Open | Open a folder or enter a path | Ctrl+O / Ctrl+L |
+| Map | Return to the treemap | |
+| Search | Search names | Ctrl+F |
+| Filters | Filter by name, size or date | F3 |
+| View | Change layout, shading, colors and sorting | F4 |
+| File | Save a snapshot or export data and images | Ctrl+S saves XML |
+| Compare | Compare with an earlier snapshot | |
+| Size | Switch between logical, allocated and unique allocated space | |
+| Duplicates | Check the current selection for identical files | Esc cancels |
+
+### Language
+
+Choose **••• → Language / Язык → English** or **Русский**, then **Apply**. Choose **System** to follow the operating system. The preference is saved on normal exit. Changing languages while viewing a comparison or duplicate groups takes you back to the map. File names and paths stay as they are. System dialogs may follow the OS language.
 
 ### Extra disk reads
 
-A normal scan uses logical sizes. **Размер** can request allocation metadata and count each hard-linked file once. Unique allocation is an estimate. It excludes filesystem overhead and doesn't account for shared blocks.
+A normal scan uses logical sizes. **Size** can request allocation metadata and count each hard-linked file once. Unique allocation is an estimate. It excludes filesystem overhead and doesn't account for shared blocks.
 
-**Дубликаты** groups nonempty files by size, skips repeated hard links, checks both ends and then compares the remaining candidates byte for byte. This can take much longer than the initial scan. Tilewood never removes duplicates automatically.
+**Duplicates** groups nonempty files by size, skips repeated hard links, checks both ends and then compares the remaining candidates byte for byte. This can take much longer than the initial scan. Tilewood never removes duplicates automatically.
 
 ### Snapshots and privacy
 
@@ -73,16 +77,16 @@ On Windows you can also pass a path or a snapshot on the command line. Explorer 
 
 ## Benchmarks
 
-A warm-cache NTFS scan on Windows 10 Pro 22H2 with a Ryzen 7 7800X3D counted **1,077,052 files** and skipped 44 entries. Four paired runs alternated version order. Counts and tree digests matched across all eight runs.
+A warm-cache NTFS scan on Windows 10 Pro 22H2 with a Ryzen 7 7800X3D counted **1,077,052 files** and skipped 44 entries. Six paired runs alternated version order. Counts and tree digests matched across all twelve runs.
 
-| Median elapsed time | v1.0.0 | v1.1.0 |
+| Median elapsed time | v1.1.0 | v1.2.0 |
 | --- | ---: | ---: |
-| Scan only | 1.502 s | 1.448 s |
-| Scan, filter and render an 814 × 499 map | 1.584 s | 1.519 s |
+| Scan only | 1.410 s | 1.400 s |
+| Scan, filter and render an 814 × 499 map | 1.478 s | 1.469 s |
 
-These timings exclude startup, allocation checks and duplicate detection. Four pairs on one machine are a small sample. Cold disks, other filesystems and different directory structures can give very different results.
+These timings exclude startup, allocation checks and duplicate detection. Six pairs on one machine are a small sample. Cold disks, other filesystems and different directory structures can give very different results.
 
-To compare your checkout with v1.0.0, fetch the Git tags and run `.\benchmark.ps1 -Path "D:\Studio" -Runs 4` on a stable directory.
+To compare your checkout with v1.1.0, fetch the Git tags and run `.\benchmark.ps1 -Path "D:\Studio" -Runs 6` on a stable directory.
 
 ## Build from source
 

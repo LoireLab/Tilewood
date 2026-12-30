@@ -117,8 +117,8 @@ int tw_form(const WCHAR *title,const WCHAR *spec,int mode,WCHAR *out,size_t cap)
         }
         n++;
     }
-    control(dlg,L"BUTTON",L"Применить",WS_TABSTOP|BS_DEFPUSHBUTTON,302,h-87,116,32,IDOK);
-    control(dlg,L"BUTTON",L"Отмена",WS_TABSTOP,428,h-87,115,32,IDCANCEL);
+    control(dlg,L"BUTTON",(russian ? L"Применить" : L"Apply"),WS_TABSTOP|BS_DEFPUSHBUTTON,302,h-87,116,32,IDOK);
+    control(dlg,L"BUTTON",(russian ? L"Отмена" : L"Cancel"),WS_TABSTOP,428,h-87,115,32,IDCANCEL);
     answer=0;
     EnableWindow(win,FALSE);
     ShowWindow(dlg,SW_SHOW);
@@ -227,7 +227,7 @@ int tw_action(int action,const WCHAR *path,uint64_t modified,uint64_t bytes) {
     }
     if(action!=3 || n>=MAX_PATH || full[1]!=L':' || GetDriveTypeW((WCHAR[]){full[0],L':',L'\\',0})!=DRIVE_FIXED)
         return -1;
-    if(MessageBoxW(win,full,L"Переместить файл в корзину?",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES) return 0;
+    if(MessageBoxW(win,full,(russian ? L"Переместить файл в корзину?" : L"Move this file to the Recycle Bin?"),MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES) return 0;
     if(!GetFileAttributesExW(full,GetFileExInfoStandard,&data) ||
         (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)) ||
         memcmp(&modified,&data.ftLastWriteTime,8) ||

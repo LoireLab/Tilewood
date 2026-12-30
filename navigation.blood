@@ -52,6 +52,7 @@ fn disconnect(mut a: App) needs { Win } {
 }
 
 fn load(mut a: App, path: str, whole: bool) needs { Win, Disk, Progress, IO, std.tasks.Tasks, std.sys.Fs } {
+    let ru = a.ru
     let target = std.path.normalize(path)
     let drive = target.len() >= 3 && target.byte(1) == 58 && target.byte(2) == 92
     let base = if whole && drive { target[0..3].clone() } else { target.clone() }
@@ -70,8 +71,8 @@ fn load(mut a: App, path: str, whole: bool) needs { Win, Disk, Progress, IO, std
     Win.busy(1)
     defer Win.busy(0)
     if a.width==0 { draw(mut a,true) }
-    let prefix = if a.tree.offline { "Снимок ${formatted(a.tree.captured)}    ·    " } else { "" }
-    Win.hover(0,0,0,0,wide("${prefix}Сканирование    ·    Esc для отмены    ·    $base"))
+    let prefix = if a.tree.offline { if ru { "Снимок ${formatted(a.tree.captured)}    ·    " } else { "Snapshot ${formatted(a.tree.captured)}    ·    " } } else { "" }
+    Win.hover(0,0,0,0,wide(if ru { "${prefix}Сканирование    ·    Esc для отмены    ·    $base" } else { "${prefix}Scanning    ·    Esc to cancel    ·    $base" }))
     let start = std.perf.now_ns()
     let t = scope {
         let task = fork {
@@ -83,16 +84,16 @@ fn load(mut a: App, path: str, whole: bool) needs { Win, Disk, Progress, IO, std
         task.join_ok()
     }
     if t.cancelled {
-        a.message = "Сканирование отменено"
+        a.message = tr(ru, "Scan canceled", "Сканирование отменено")
     } else if t.failed {
-        a.message = "Не удалось прочитать папку  ·  $base"
+        a.message = if ru { "Не удалось прочитать папку  ·  $base" } else { "Could not read folder  ·  $base" }
     } else {
         disconnect(mut a)
         t.captured = IO.now()
         let free = 0u64
         t.capacity = Win.capacity(wide(base), mut free)
         if free > 0 && drive && base.len() == 3 {
-            t.dirs[0].items.push(Entry { name: "Свободно", size: free, space: true })
+            t.dirs[0].items.push(Entry { name: "", size: free, space: true })
         }
         apply(mut t, a.query, a.opts)
         a.current = if base == target { 0 } else { locate(t, target) }
@@ -103,9 +104,10 @@ fn load(mut a: App, path: str, whole: bool) needs { Win, Disk, Progress, IO, std
 }
 
 fn from_file(mut a: App, path: str) needs { Win, std.sys.Fs } {
+    let ru = a.ru
     if path.is_empty() { return }
     let .Some(t) = parse_tree(read_data(path, 536870912)) else {
-        info("Не удалось загрузить дерево. Проверьте формат TRE или XML, кодировку UTF-8 и размер до 512 МиБ.")
+        info(tr(ru, "Could not open the snapshot. Choose a UTF-8 TRE or XML file up to 512 MiB.", "Не удалось загрузить дерево. Проверьте формат TRE или XML, кодировку UTF-8 и размер до 512 МиБ."))
         return
     }
     remember(mut a)
@@ -119,10 +121,15 @@ fn from_file(mut a: App, path: str) needs { Win, std.sys.Fs } {
 }
 
 fn file_menu(mut a: App, selected: i32) needs { Win, std.sys.Fs } {
+    let ru = a.ru
     let id = selected
     if id == 0 {
         let disabled = if a.tree.dirs.is_empty() { "!" } else { "" }
-        id = Win.menu(wide("Открыть дерево XML…\nОткрыть дерево TRE…\n-\n${disabled}Сохранить дерево XML…\tCtrl+S\n${disabled}Сохранить дерево TRE…\n${disabled}Сохранить карту BMP…\n${disabled}Печать…\tCtrl+P\n-\n${disabled}Свойства карты\n-\n${disabled}Карта PNG…\n${disabled}Файлы CSV…\n${disabled}Файлы JSON…"), 242, 54)
+        id = Win.menu(wide(if ru {
+            "Открыть дерево XML…\nОткрыть дерево TRE…\n-\n${disabled}Сохранить дерево XML…\tCtrl+S\n${disabled}Сохранить дерево TRE…\n${disabled}Сохранить карту BMP…\n${disabled}Печать…\tCtrl+P\n-\n${disabled}Свойства карты\n-\n${disabled}Карта PNG…\n${disabled}Файлы CSV…\n${disabled}Файлы JSON…"
+        } else {
+            "Open XML snapshot…\nOpen TRE snapshot…\n-\n${disabled}Save XML snapshot…\tCtrl+S\n${disabled}Save TRE snapshot…\n${disabled}Save map as BMP…\n${disabled}Print…\tCtrl+P\n-\n${disabled}Map properties\n-\n${disabled}Save map as PNG…\n${disabled}Export files to CSV…\n${disabled}Export files to JSON…"
+        }), 242, 54)
     }
     if id == 1 || id == 2 {
         from_file(mut a, choose(if id == 1 { "xml" } else { "tre" }, false))
@@ -133,37 +140,43 @@ fn file_menu(mut a: App, selected: i32) needs { Win, std.sys.Fs } {
         let name = choose(if id == 3 { "xml" } else { "tre" }, true)
         if !name.is_empty() {
             let data = snapshot(a.tree, a.current, id == 4)
-            if data.len() > 536870912 { info("Снимок больше 512 МиБ. Выберите папку меньшего размера.") }
-            else { write_data(name, data) }
+            if data.len() > 536870912 { info(tr(ru, "Snapshot exceeds 512 MiB. Choose a smaller folder.", "Снимок больше 512 МиБ. Выберите папку меньшего размера.")) }
+            else { write_data(ru, name, data) }
         }
     }
     if id == 5 {
         let name = choose("bmp", true)
-        if !name.is_empty() { write_data(name, bitmap(a.chart)) }
+        if !name.is_empty() { write_data(ru, name, bitmap(a.chart)) }
     }
-    if id == 6 && Win.print() < 0 { info("Ошибка печати") }
+    if id == 6 && Win.print() < 0 { info(tr(ru, "Printing failed", "Ошибка печати")) }
     if id == 8 {
         let name = choose("png",true)
-        if !name.is_empty() && Win.png(wide(name),a.chart.pixels,a.chart.width,a.height-234)==0 { info("Не удалось записать PNG.") }
+        if !name.is_empty() && Win.png(wide(name),a.chart.pixels,a.chart.width,a.height-234)==0 { info(tr(ru, "Could not save the PNG.", "Не удалось записать PNG.")) }
     }
     if id == 9 || id == 10 {
         let name = choose(if id==9 { "csv" } else { "json" },true)
-        if !name.is_empty() { write_data(name,export_files(a.tree,a.current,id==10)) }
+        if !name.is_empty() { write_data(ru, name,export_files(a.tree,a.current,id==10)) }
     }
     if id == 7 {
         let d = a.current
-        info("${a.tree.dirs[d].path}\n\nФайлов    ${a.tree.dirs[d].files}\nПапок с данными    ${a.tree.dirs[d].folders}\nОбъём карты    ${a.tree.dirs[d].bytes} Б\nПропусков при обходе    ${a.tree.skipped}\nОбход и расчёт    ${a.elapsed} мс\nКарта    ${a.chart.width} × ${a.height - 234} · 32 бита")
+        info(if ru {
+            "${a.tree.dirs[d].path}\n\nФайлов    ${a.tree.dirs[d].files}\nПапок с данными    ${a.tree.dirs[d].folders}\nОбъём карты    ${a.tree.dirs[d].bytes} Б\nПропусков при обходе    ${a.tree.skipped}\nОбход и расчёт    ${a.elapsed} мс\nКарта    ${a.chart.width} × ${a.height - 234} · 32 бита"
+        } else {
+            "${a.tree.dirs[d].path}\n\nFiles    ${a.tree.dirs[d].files}\nFolders with data    ${a.tree.dirs[d].folders}\nMap size    ${a.tree.dirs[d].bytes} B\nSkipped entries    ${a.tree.skipped}\nScan and calculation    ${a.elapsed} ms\nMap    ${a.chart.width} × ${a.height - 234} · 32-bit"
+        })
     }
 }
 
-fn percent(size: u64, total: u64) -> str {
+fn percent(size: u64, total: u64, ru: bool) -> str {
     if total == 0 { return "—" }
     let n = std.f64.round(size.to_f64() * 1000.0 / total.to_f64()).to_u64()
-    if n == 0 && size > 0 { return "<0,1%" }
-    "${n/10},${n%10}%"
+    if n == 0 && size > 0 { return tr(ru, "<0.1%", "<0,1%") }
+    let point = tr(ru, ".", ",")
+    "${n/10}$point${n%10}%"
 }
 
 fn highlight(a: App, tile: Tile, path: str) needs { Win } {
+    let ru = a.ru
     let row = 0i32
     let ancestor = tile.dir
     while ancestor!=a.current && a.tree.dirs[ancestor].parent!=a.current { ancestor=a.tree.dirs[ancestor].parent }
@@ -179,10 +192,10 @@ fn highlight(a: App, tile: Tile, path: str) needs { Win } {
     Win.mark(row)
     let e = a.tree.dirs[tile.dir].items[tile.index].visible
     let r = tile.rect
-    let size = if a.opts.show_size { "${human(e)}   ·   " } else { "" }
-    let disk = if a.tree.capacity > 0 { "   ·   диск ${percent(e, a.tree.capacity)}" } else { "" }
-    let folder = if tile.dir == a.current { "" } else { "папка ${human(a.tree.dirs[tile.dir].bytes)}   ·   " }
-    let desc = "${size}${folder}карта ${percent(e, a.tree.dirs[a.current].bytes)}$disk    ·    $path"
+    let size = if a.opts.show_size { "${human(e, ru)}   ·   " } else { "" }
+    let disk = if a.tree.capacity > 0 { if ru { "   ·   диск ${percent(e, a.tree.capacity, ru)}" } else { "   ·   drive ${percent(e, a.tree.capacity, ru)}" } } else { "" }
+    let folder = if tile.dir == a.current { "" } else { if ru { "папка ${human(a.tree.dirs[tile.dir].bytes, ru)}   ·   " } else { "folder ${human(a.tree.dirs[tile.dir].bytes, ru)}   ·   " } }
+    let desc = if ru { "${size}${folder}карта ${percent(e, a.tree.dirs[a.current].bytes, ru)}$disk    ·    $path" } else { "${size}${folder}map ${percent(e, a.tree.dirs[a.current].bytes, ru)}$disk    ·    $path" }
     Win.hover(r.x, r.y, r.w, r.h, wide(desc))
     Win.path(0,0,0,0,a.opts.dir_rgb,a.opts.file_rgb)
     if a.opts.selection == 0 { return }
@@ -202,11 +215,12 @@ fn highlight(a: App, tile: Tile, path: str) needs { Win } {
 }
 
 fn pointer(mut a: App, tile: Tile, event: i32) -> bool needs { Win } {
+    let ru = a.ru
     let d = tile.dir
     let i = tile.index
     let child = a.tree.dirs[d].items[i].child
     let space = a.tree.dirs[d].items[i].space
-    let path = if space { "Свободно" } else { join(a.tree.dirs[d].path, a.tree.dirs[d].items[i].name) }
+    let path = if space { tr(ru, "Free space", "Свободно") } else { join(a.tree.dirs[d].path, a.tree.dirs[d].items[i].name) }
     if event == 4 {
         highlight(a, tile, path)
         return false
@@ -216,8 +230,12 @@ fn pointer(mut a: App, tile: Tile, event: i32) -> bool needs { Win } {
     if event == 3 {
         let no = if a.tree.offline || space { "!" } else { "" }
         let rm = if child > 0 || std.path.host_flavor() is .Posix { "!" } else { no.clone() }
-        let files = if std.path.host_flavor() is .Windows { "Проводнике" } else { "менеджере файлов" }
-        action = Win.menu(wide("На уровень ниже\tEnter\nНа уровень выше\tBackspace\nК папке файла\nВ корень\tHome\n-\n${no}Показать в $files\n${no}Открыть…\n${no}Свойства…\n${rm}В корзину…\n${no}Свойства папки…"), -1, -1)
+        let files = if std.path.host_flavor() is .Windows { tr(ru, "File Explorer", "Проводнике") } else { tr(ru, "file manager", "менеджере файлов") }
+        action = Win.menu(wide(if ru {
+            "На уровень ниже\tEnter\nНа уровень выше\tBackspace\nК папке файла\nВ корень\tHome\n-\n${no}Показать в $files\n${no}Открыть…\n${no}Свойства…\n${rm}В корзину…\n${no}Свойства папки…"
+        } else {
+            "Go deeper\tEnter\nUp one level\tBackspace\nGo to containing folder\nGo to root\tHome\n-\n${no}Show in $files\n${no}Open…\n${no}Properties…\n${rm}Move to Recycle Bin…\n${no}Folder properties…"
+        }), -1, -1)
     } else if event == 2 {
         // Single click keeps the selection. Double click or Enter steps down.
         a.pin = .Some(Row { dir:d,index:i })
@@ -234,15 +252,15 @@ fn pointer(mut a: App, tile: Tile, event: i32) -> bool needs { Win } {
         } else {
             Win.action(action - 5, wide(path), a.tree.dirs[d].items[i].modified, a.tree.dirs[d].items[i].size)
         }
-        if result < 0 { info("Операция недоступна. Проверьте путь, права и актуальность карты.") }
+        if result < 0 { info(tr(ru, "Action unavailable. Check the path and permissions, then refresh the map.", "Операция недоступна. Проверьте путь, права и актуальность карты.")) }
         if result == 1 && action == 8 {
             let removed = try a.tree.dirs[d].items.swap_remove(i)
             if removed.is_err() {
-                info("Файл перемещён. Для обновления карты нажмите F5.")
+                info(tr(ru, "File moved. Press F5 to refresh the map.", "Файл перемещён. Для обновления карты нажмите F5."))
                 return false
             }
             apply(mut a.tree, a.query, a.opts)
-            a.message = "Файл отправлен в корзину. Для обновления места на диске нажмите F5."
+            a.message = tr(ru, "File moved to the Recycle Bin. Press F5 to refresh disk usage.", "Файл отправлен в корзину. Для обновления места на диске нажмите F5.")
             reset_view(mut a)
             return true
         }

@@ -14,7 +14,8 @@ fn map_hit(a:App,x:i32,y:i32) -> Option<Tile> {
 }
 
 fn show_row(a:App,r:Row) needs { Win } {
-    let path=row_path(a.tree,r)
+    let ru = a.ru
+    let path=row_path(a.tree,r,ru)
     if r.virtual {
         Win.hover(0,0,0,0,wide("$path    ${r.detail}"))
         if a.mode==2 {
@@ -31,21 +32,22 @@ fn show_row(a:App,r:Row) needs { Win } {
     if !r.virtual {
         let child=a.tree.dirs[r.dir].items[r.index].child
         if child!=0 && a.chart.bounds.get_view(child) is .Some(b) {
-            Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path   ·   ${human(r.score)}"))
+            Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path   ·   ${human(r.score, ru)}"))
             return
         }
     }
     for tile in a.chart.tiles {
         if tile.dir==r.dir && tile.index==r.index {
             let b=tile.rect
-            Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path   ·   ${r.detail}   ${human(a.tree.dirs[r.dir].items[r.index].visible)}"))
+            Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path   ·   ${r.detail}   ${human(a.tree.dirs[r.dir].items[r.index].visible, ru)}"))
             return
         }
     }
-    Win.hover(0,0,0,0,wide("$path   ·   ${human(r.score)}"))
+    Win.hover(0,0,0,0,wide("$path   ·   ${human(r.score, ru)}"))
 }
 
 fn interact(mut a:App,event:i32,x:i32,y:i32) -> bool needs { Win,Disk,Progress,IO,std.tasks.Tasks,std.sys.Fs } {
+    let ru = a.ru
     let id=event%10000
     let kind=event/10000
     let empty=a.tree.dirs.is_empty()
@@ -56,7 +58,7 @@ fn interact(mut a:App,event:i32,x:i32,y:i32) -> bool needs { Win,Disk,Progress,I
         if id>=1000 && id<2000 && a.scroll+(id-1000).to_u64()<a.list.len() {
             show_row(a,a.list[a.scroll+(id-1000).to_u64()])
         } else if id>=500 && id<506 {
-            Win.hover(0,0,0,0,wide("Щелчок — выделить    ·    Двойной — фильтр    ·    Ctrl — несколько    ·    ПКМ — расширения"))
+            Win.hover(0,0,0,0,wide(tr(ru, "Click to highlight    ·    Double-click to filter    ·    Ctrl for multiple types    ·    Right-click for extensions", "Щелчок — выделить    ·    Двойной — фильтр    ·    Ctrl — несколько    ·    ПКМ — расширения")))
         } else if a.pin is .Some(pin) { show_row(a,pin) } else { hint(a) }
         return false
     }
@@ -92,8 +94,8 @@ fn interact(mut a:App,event:i32,x:i32,y:i32) -> bool needs { Win,Disk,Progress,I
     }
     if id==13 || id==110 {
         let path=if empty || a.tree.offline { "" } else { a.tree.dirs[a.current].path.clone() }
-        let spec="Папка или диск|${std.text.join(a.opts.history,"|")}\t$path"
-        if ask("Перейти к папке",spec,2) is .Some(dest) {
+        let spec=if ru { "Папка или диск|${std.text.join(a.opts.history,"|")}\t$path" } else { "Folder or drive|${std.text.join(a.opts.history,"|")}\t$path" }
+        if ask(tr(ru, "Go to folder", "Перейти к папке"),spec,2) is .Some(dest) {
             if !dest.trim().is_empty() { load(mut a,dest.trim(),a.opts.drive) }
         }
         return true
@@ -129,15 +131,15 @@ fn interact(mut a:App,event:i32,x:i32,y:i32) -> bool needs { Win,Disk,Progress,I
     }
     if empty { return false }
     if id==72 { a.live=0
-        a.message="Наблюдение остановлено. Нажмите F5 для обновления."
+        a.message=tr(ru, "Watching stopped. Press F5 to refresh.", "Наблюдение остановлено. Нажмите F5 для обновления.")
         return true
     }
     if id==10 || id==108 || id==71 { refresh(mut a,id==71)
         return true
     }
     if id==76 {
-        let path=if a.pin is .Some(pin) { row_path(a.tree,pin) } else { a.tree.dirs[a.current].path.clone() }
-        a.message=if Win.copy(wide(path))!=0 { "Путь скопирован    ·    $path" } else { "Буфер обмена недоступен" }
+        let path=if a.pin is .Some(pin) { row_path(a.tree,pin,ru) } else { a.tree.dirs[a.current].path.clone() }
+        a.message=if Win.copy(wide(path))!=0 { if ru { "Путь скопирован    ·    $path" } else { "Path copied    ·    $path" } } else { tr(ru, "Clipboard unavailable", "Буфер обмена недоступен") }
         return true
     }
     if id==101 && !a.past.is_empty() {
@@ -169,7 +171,7 @@ fn interact(mut a:App,event:i32,x:i32,y:i32) -> bool needs { Win,Disk,Progress,I
         return true
     }
     if id==112 {
-        let n=Win.menu(wide(std.text.join(presets(),"\n")),103,130)
+        let n=Win.menu(wide(std.text.join(presets(ru),"\n")),103,130)
         if n>0 { reset_view(mut a)
             a.mode=1
             a.preset=(n-1).to_u64()
@@ -270,15 +272,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             let settings = std.json.decode<Options>(read_data(join(a.data,"settings.json"),1048576)) ?? Options {}
             if valid_options(settings) { a.opts = move settings }
         }
+        a.ru = Win.language(a.opts.language.to_i32()) != 0
         Win.size(a.opts.window_w,a.opts.window_h)
         let args = std.os.args()
         if args.len()==2 && args[0]=="--smoke-test" {
+            if Win.language(1)!=0 || Win.language(2)!=1 { return 7 }
+            if (Win.language(a.opts.language.to_i32())!=0) != a.ru { return 8 }
             load(mut a,args[1],false)
             if a.tree.dirs.is_empty() || a.tree.dirs[0].bytes!=131072 || a.tree.dirs[0].files!=4 { return 2 }
             draw(mut a,true)
             hint(a)
             if a.chart.tiles.len()!=4 { return 3 }
-            let result=copies(a.tree,0)
+            let result=copies(a.tree,0,a.ru)
             if result.sets!=1 || result.rows.len()!=2 || result.skipped!=0 { return 4 }
             if !measure(mut a.tree) || a.tree.unknown!=0 { return 5 }
             a.tree.metric=2

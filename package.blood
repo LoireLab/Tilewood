@@ -1,6 +1,6 @@
 Package {
     name: "tilewood"
-    version: "1.1.0"
+    version: "1.2.0"
     toolchain: "0.0.28"
     entry: "tilewood.main"
     ffi: Ffi {

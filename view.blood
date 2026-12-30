@@ -1,6 +1,11 @@
 namespace tilewood
 
+fn tr(ru: bool, english: str, russian: str) -> str {
+    if ru { russian.clone() } else { english.clone() }
+}
+
 extern service Win {
+    fn language(mode: i32) -> i32 = "tw_language"
     fn menu(@ptr lines: [u16], x: i32, y: i32) -> i32 = "tw_menu"
     fn path(x: i32, y: i32, w: i32, h: i32, dir: u32, file: u32) = "tw_path"
     fn form(@ptr title: [u16], @ptr spec: [u16], mode: i32, mut out: [u16]) -> i32 = "tw_form"
@@ -50,6 +55,7 @@ struct Page {
 }
 
 struct App {
+    ru: bool = false
     data: str = ""
     tabs: Vec<Page> = []
     tab: u64 = 0
@@ -80,9 +86,10 @@ struct App {
     message: str = ""
 }
 
-fn human(n: u64) -> str {
-    let units = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ", "ПиБ", "ЭиБ"]
-    if n < 1024 { return "$n Б" }
+fn human(n: u64, ru: bool) -> str {
+    let units = if ru { ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ", "ПиБ", "ЭиБ"] }
+        else { ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] }
+    if n < 1024 { return "$n ${units[0]}" }
     let unit = 1u64
     let i = 0u64
     while n / unit >= 1024 {
@@ -90,7 +97,8 @@ fn human(n: u64) -> str {
         i += 1
     }
     let tenths = std.f64.round(n.to_f64() / unit.to_f64() * 10.0).to_u64()
-    "${tenths / 10},${tenths % 10} ${units[i]}"
+    let point = tr(ru, ".", ",")
+    "${tenths / 10}$point${tenths % 10} ${units[i]}"
 }
 
 fn label(x: i32, y: i32, w: i32, h: i32, s: str, color: u32, style: i32) needs { Win } {
@@ -105,23 +113,25 @@ fn command(id:i32,x:i32,y:i32,w:i32,h:i32,title:str,on:bool) needs { Win } {
     Win.hit(id,x,y,w,h,wide(title))
 }
 
-fn presets() -> Vec<str> {
+fn presets(ru: bool) -> Vec<str> {
+    if !ru { return ["100 largest files","100 largest folders","Over 1 GiB","Unchanged for a year","New ≥100 MiB in 7 days","Empty folders","Folders by file count","Extensions"] }
     ["100 крупных файлов","100 крупных папок","Больше 1 ГиБ","Не менялись год","От 100 МиБ за 7 дней","Пустые папки","По числу файлов","Расширения"]
 }
 
 fn toolbar(mut a: App) needs { Win } {
+    let ru = a.ru
     let w = a.width
     Win.box(0,0,w,54,0x151f2f)
     Win.box(22,14,13,26,0x63e1c4)
     Win.box(38,14,10,10,0x958aff)
     Win.box(38,27,10,13,0x599fff)
     label(58,0,85,54,"Tilewood",0xf5f8ff,1)
-    command(100,145,10,96,34,"Открыть",true)
-    command(104,246,10,76,34,"Файл",false)
-    command(105,327,10,87,34,"Фильтры",a.opts.rules.enabled || a.opts.mask!=0 || !a.opts.extension.is_empty())
-    command(106,419,10,63,34,"Вид",false)
+    command(100,145,10,96,34,tr(ru, "Open", "Открыть"),true)
+    command(104,246,10,76,34,tr(ru, "File", "Файл"),false)
+    command(105,327,10,87,34,tr(ru, "Filters", "Фильтры"),a.opts.rules.enabled || a.opts.mask!=0 || !a.opts.extension.is_empty())
+    command(106,419,10,63,34,tr(ru, "View", "Вид"),false)
     command(107,487,10,64,34,"•••",a.live>0)
-    if w>880 { label(w-300,10,67,34,"Поиск",0xb6c9e0,4) }
+    if w>880 { label(w-300,10,67,34,tr(ru, "Search", "Поиск"),0xb6c9e0,4) }
     Win.box(w-222,10,200,34,0x202d40)
     Win.box(w-222,43,200,2,0x63e1c4)
     command(101,22,61,33,30,"←",false)
@@ -152,25 +162,25 @@ fn toolbar(mut a: App) needs { Win } {
             x += 29
         }
         let f = a.tree.dirs[a.current].files
-        let size = human(a.tree.dirs[a.current].bytes)
-        label(w-245,61,223,30,"$f файлов  ·  $size",0x8be9d4,5)
+        let size = human(a.tree.dirs[a.current].bytes, ru)
+        label(w-245,61,223,30,if ru { "$f файлов  ·  $size" } else { "Files: $f  ·  $size" },0x8be9d4,5)
     }
     command(110,x,61,36,30,"…",false)
-    command(111,22,98,77,30,"Карта",a.mode==0)
-    command(112,103,98,96,30,"Подборки",a.mode==1)
-    command(113,203,98,95,30,"Сравнить",a.mode==2)
-    command(114,302,98,106,30,"Дубликаты",a.mode==3)
-    let metrics = ["Размер","На диске","Уникально"]
+    command(111,22,98,77,30,tr(ru, "Map", "Карта"),a.mode==0)
+    command(112,103,98,96,30,tr(ru, "Rankings", "Подборки"),a.mode==1)
+    command(113,203,98,95,30,tr(ru, "Compare", "Сравнить"),a.mode==2)
+    command(114,302,98,106,30,tr(ru, "Duplicates", "Дубликаты"),a.mode==3)
+    let metrics = [tr(ru, "Size", "Размер"),tr(ru, "On disk", "На диске"),tr(ru, "Unique", "Уникально")]
     command(115,412,98,108,30,metrics[a.tree.metric],a.tree.metric!=0)
     let count = a.tabs.len()+1
     let fit = ((w-635)/102).to_u64()
     let start = if a.tab>=fit { a.tab+1-fit } else { 0 }
     for i in start..std.num.min(count,start+fit) {
         let title = if i==a.tab {
-            if a.tree.dirs.is_empty() { "Новая" } else { a.tree.dirs[a.current].path.clone() }
+            if a.tree.dirs.is_empty() { tr(ru, "New", "Новая") } else { a.tree.dirs[a.current].path.clone() }
         } else {
             let k = if i<a.tab { i } else { i-1 }
-            if a.tabs[k].tree.dirs.is_empty() { "Новая" } else { a.tabs[k].tree.dirs[a.tabs[k].current].path.clone() }
+            if a.tabs[k].tree.dirs.is_empty() { tr(ru, "New", "Новая") } else { a.tabs[k].tree.dirs[a.tabs[k].current].path.clone() }
         }
         let name = std.path.file_name_in(.Windows,title) ?? title.clone()
         command(400+i.to_i32(),w-100-(std.num.min(count,start+fit)-i).to_i32()*102,98,98,30,name,i==a.tab)
@@ -180,11 +190,12 @@ fn toolbar(mut a: App) needs { Win } {
 }
 
 fn draw_list(a: App) needs { Win } {
+    let ru = a.ru
     let x = a.width-a.panel-22
     let w = a.panel
     Win.box(x,136,w,a.height-234,0x151f2f)
-    let title = if a.mode==0 { "Содержимое" } else if a.mode==1 { presets()[a.preset].clone() }
-        else if a.mode==2 { "Изменения" } else { "Группы копий" }
+    let title = if a.mode==0 { tr(ru, "Contents", "Содержимое") } else if a.mode==1 { presets(ru)[a.preset].clone() }
+        else if a.mode==2 { tr(ru, "Changes", "Изменения") } else { tr(ru, "Duplicate groups", "Группы копий") }
     label(x+12,136,w-78,36,title,0xf5f8ff,1)
     label(x+w-70,136,58,36,"${a.list.len()}",0x99b1ce,7)
     for i in 0..rows(a) {
@@ -195,8 +206,8 @@ fn draw_list(a: App) needs { Win } {
         let indent = std.num.min(64,r.depth.to_i32()*12)
         let child = if r.virtual { 0 } else { a.tree.dirs[r.dir].items[r.index].child }
         let color = if r.virtual { r.color } else { shade(a.tree.dirs[r.dir].items[r.index],a.opts,a.chart.colors) }
-        let name = if r.virtual { r.title.clone() } else { a.tree.dirs[r.dir].items[r.index].name.clone() }
-        let detail = if !r.detail.is_empty() { r.detail.clone() } else if a.mode==1 && a.preset==6 { "${r.score} шт." } else { human(r.score) }
+        let name = if r.virtual { extension_label(r.title,ru) } else { entry_label(a.tree.dirs[r.dir].items[r.index],ru) }
+        let detail = if !r.detail.is_empty() { r.detail.clone() } else if a.mode==1 && a.preset==6 { if ru { "${r.score} шт." } else { "Files: ${r.score}" } } else { human(r.score, ru) }
         let right = if a.mode>=2 { 133 } else { 96 }
         if a.pin is .Some(pin) {
             if pin.dir==r.dir && pin.index==r.index && pin.title==r.title { Win.box(x+2,y,w-4,34,0x26354a) }
@@ -204,7 +215,7 @@ fn draw_list(a: App) needs { Win } {
         if child>0 && a.mode==0 {
             let glyph = if a.expanded.contains(child) { "−" } else { "+" }
             label(x+indent+4,y,26,32,glyph,0x8be9d4,9)
-            Win.hit(2000+i.to_i32(),x+indent+4,y,26,32,wide("Развернуть или свернуть $name"))
+            Win.hit(2000+i.to_i32(),x+indent+4,y,26,32,wide(if ru { "Развернуть или свернуть $name" } else { "Expand or collapse $name" }))
         } else { Win.box(x+indent+12,y+12,9,9,if color==0 { 0x958aff } else { color }) }
         label(x+30+indent,y,w-right-indent-40,32,name,0xe2ebfb,if r.virtual { 16 } else { 0 })
         label(x+w-right-10,y,right,32,detail,0xb6c9e0,4)
@@ -212,12 +223,13 @@ fn draw_list(a: App) needs { Win } {
             let ratio = r.score.to_f64()/a.tree.dirs[a.current].bytes.to_f64()
             Win.box(x+12,y+32,std.num.max(1,(ratio*(w-24).to_f64()).to_i32()),2,color)
         }
-        Win.hit(1000+i.to_i32(),x+30+indent,y,w-32-indent,34,wide("${row_path(a.tree,r)}  $detail"))
+        Win.hit(1000+i.to_i32(),x+30+indent,y,w-32-indent,34,wide("${row_path(a.tree,r,ru)}  $detail"))
     }
-    if a.list.is_empty() { label(x,188,w,35,"Нет результатов",0xb2c7dd,8) }
+    if a.list.is_empty() { label(x,188,w,35,tr(ru, "No results", "Нет результатов"),0xb2c7dd,8) }
 }
 
 fn draw(mut a: App, rebuild: bool) needs { Win, IO } {
+    let ru = a.ru
     let w = 0i32
     let h = 0i32
     Win.mark(0)
@@ -243,9 +255,9 @@ fn draw(mut a: App, rebuild: bool) needs { Win, IO } {
     a.height = h
     toolbar(mut a)
     if empty {
-        label(0,h/2-50,w,48,"Что занимает место на диске?",0xeaf3ff,10)
-        label(0,h/2,w,34,"Перетащите папку сюда или откройте диск.",0xb2c7dd,8)
-        command(118,w/2-100,h/2+56,200,42,"Выбрать папку   Ctrl+O",true)
+        label(0,h/2-50,w,48,tr(ru, "What's taking up space?", "Что занимает место на диске?"),0xeaf3ff,10)
+        label(0,h/2,w,34,tr(ru, "Drop a folder here or open a drive.", "Перетащите папку сюда или откройте диск."),0xb2c7dd,8)
+        command(118,w/2-100,h/2+56,200,42,tr(ru, "Open folder   Ctrl+O", "Выбрать папку   Ctrl+O"),true)
     } else {
         Win.image(a.chart.pixels,mw,mh)
         let focus = if a.hover>=500 && a.hover<506 { a.hover } else { a.chosen }
@@ -259,24 +271,24 @@ fn draw(mut a: App, rebuild: bool) needs { Win, IO } {
             let y = 136+r.y+r.h/2
             let c = a.chart.pixels[(r.y+r.h/2).to_u64()*mw.to_u64()+(r.x+r.w/2).to_u64()]
             let ink = if (c>>16)*3+((c>>8)&255)*6+(c&255)<1250 { 0xffffffu32 } else { 0x061423u32 }
-            let name = if a.mode==2 { a.list[tile.index].title.clone() } else { a.tree.dirs[tile.dir].items[tile.index].name.clone() }
-            let size = if a.mode==2 { a.list[tile.index].detail.clone() } else { human(a.tree.dirs[tile.dir].items[tile.index].visible) }
+            let name = if a.mode==2 { a.list[tile.index].title.clone() } else { entry_label(a.tree.dirs[tile.dir].items[tile.index],ru) }
+            let size = if a.mode==2 { a.list[tile.index].detail.clone() } else { human(a.tree.dirs[tile.dir].items[tile.index].visible, ru) }
             label(x,y-21,r.w-16,22,name,ink,if a.mode==2 { 57 } else { 41 })
             label(x,y+1,r.w-16,18,size,ink,43)
         }
         if a.chart.tiles.is_empty() {
-            label(22,136+mh/2-40,mw,32,"Нет данных для карты",0xb2c7dd,8)
-            command(119,22+mw/2-99,136+mh/2,198,36,"Сбросить фильтры и поиск",false)
+            label(22,136+mh/2-40,mw,32,tr(ru, "No files to display", "Нет данных для карты"),0xb2c7dd,8)
+            command(119,22+mw/2-99,136+mh/2,198,36,tr(ru, "Clear filters and search", "Сбросить фильтры и поиск"),false)
         }
         draw_list(a)
         if a.mode==2 {
-            label(22,h-96,w-44,52,"Красный  + рост      Зелёный  − убыль      Синий  + новые      Серый  = без изменений",0xe2ebfb,8)
+            label(22,h-96,w-44,52,tr(ru, "Red  + growth      Green  − shrinkage      Blue  + new      Gray  = unchanged", "Красный  + рост      Зелёный  − убыль      Синий  + новые      Серый  = без изменений"),0xe2ebfb,8)
         } else {
-            let legend = groups()
+            let legend = groups(ru)
             let cell = (w-44)/6
             for i in 0..6u64 {
                 let x = 22+i.to_i32()*cell
-                let s = "${human(a.sums[i])} · ${percent(a.sums[i],a.tree.dirs[a.current].bytes)}"
+                let s = "${human(a.sums[i], ru)} · ${percent(a.sums[i],a.tree.dirs[a.current].bytes, ru)}"
                 if a.chosen==500+i.to_i32() || (a.opts.mask & (1u64<<i))!=0 { Win.box(x,h-93,cell-4,50,0x26354a) }
                 Win.box(x+3,h-83,10,10,legend[i].rgb)
                 label(x+19,h-92,cell-20,28,legend[i].title,0xe2ebfb,0)
@@ -290,14 +302,28 @@ fn draw(mut a: App, rebuild: bool) needs { Win, IO } {
 }
 
 fn hint(a: App) needs { Win } {
-    let timing = if a.tree.offline { "Снимок   ${formatted(a.tree.captured)}" }
-        else if a.live>0 { "Наблюдение   ·   ${a.elapsed} мс" } else if a.elapsed==0 { "<1 мс" } else { "${a.elapsed} мс" }
-    let filter = if !a.opts.extension.is_empty() { "Расширение   ${a.opts.extension}" } else if a.opts.mask!=0 { "Выбраны типы файлов" } else if a.opts.rules.enabled { "Применён фильтр F3" } else { "" }
+    let ru = a.ru
+    let timing = if a.tree.offline {
+        let title = tr(ru, "Snapshot", "Снимок")
+        "$title   ${formatted(a.tree.captured)}"
+    } else if a.live>0 {
+        if ru { "Наблюдение   ·   ${a.elapsed} мс" } else { "Watching   ·   ${a.elapsed} ms" }
+    } else if a.elapsed==0 { tr(ru, "<1 ms", "<1 мс") }
+    else if ru { "${a.elapsed} мс" } else { "${a.elapsed} ms" }
+    let filter = if !a.opts.extension.is_empty() {
+        let title = tr(ru, "Extension", "Расширение")
+        "$title   ${extension_label(a.opts.extension,ru)}"
+    } else if a.opts.mask!=0 { tr(ru, "File types selected", "Выбраны типы файлов") }
+    else if a.opts.rules.enabled { tr(ru, "F3 filters active", "Применён фильтр F3") } else { "" }
     let msg = if !a.message.is_empty() { a.message.clone() }
-        else if a.tree.dirs.is_empty() { "Ctrl+O — папка    ·    Ctrl+L — путь    ·    Файл — открыть снимок" }
+        else if a.tree.dirs.is_empty() { tr(ru, "Ctrl+O — open folder    ·    Ctrl+L — enter path    ·    File — open snapshot", "Ctrl+O — папка    ·    Ctrl+L — путь    ·    Файл — открыть снимок") }
         else if !a.summary.is_empty() { a.summary.clone() }
-        else if a.tree.metric>0 { "Не удалось измерить  ${a.tree.unknown}    ·    $timing" }
-        else if !filter.is_empty() { "$filter    ·    Фильтры → Сбросить фильтры и поиск    ·    $timing" }
-        else { "$timing    ·    Пропущено  ${a.tree.skipped}    ·    Ctrl+L — путь    ·    Ctrl+C — копировать    ·    Двойной щелчок — глубже" }
+        else if a.tree.metric>0 { if ru { "Не удалось измерить  ${a.tree.unknown}    ·    $timing" } else { "Unmeasured  ${a.tree.unknown}    ·    $timing" } }
+        else if !filter.is_empty() { if ru { "$filter    ·    Фильтры → Сбросить фильтры и поиск    ·    $timing" } else { "$filter    ·    Filters → Clear filters and search    ·    $timing" } }
+        else if ru {
+            "$timing    ·    Пропущено  ${a.tree.skipped}    ·    Ctrl+L — путь    ·    Ctrl+C — копировать    ·    Двойной щелчок — глубже"
+        } else {
+            "$timing    ·    Skipped  ${a.tree.skipped}    ·    Ctrl+L — path    ·    Ctrl+C — copy    ·    Double-click to zoom in"
+        }
     Win.hover(0,0,0,0,wide(msg))
 }

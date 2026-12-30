@@ -9,7 +9,7 @@ static TWCanvas *canvas;
 static NSSearchField *search;
 static NSBitmapImageRep *back;
 static NSGraphicsContext *context;
-static int menuAnswer;
+static int menuAnswer, russian;
 static NSString *string16(const U *s){
     size_t n=0;while(s[n])n++;
     return [[NSString alloc] initWithCharacters:s length:n] ?: @"";
@@ -34,7 +34,7 @@ static void nextEvent(NSDate *limit){
 static void step(void){nextEvent([NSDate distantPast]);}
 static void title(uint64_t files,uint64_t bytes){
     @autoreleasepool {
-        window.title=busy?[NSString stringWithFormat:@"Tilewood   ·   %llu файлов    %llu МиБ    Esc",files,bytes]:@"Tilewood";
+        window.title=busy?[NSString stringWithFormat:(russian ? @"Tilewood   ·   %llu файлов    %llu МиБ    Esc" : @"Tilewood   ·   Files: %llu    %llu MiB    Esc"),files,bytes]:@"Tilewood";
         search.enabled=!busy;
     }
 }
@@ -139,6 +139,23 @@ static BOOL keyboard(NSEvent *e){
 }
 @end
 
+int tw_language(int mode){
+    @autoreleasepool {
+        NSString *lang = NSLocale.preferredLanguages.firstObject;
+        russian = mode == 2 || (mode == 0 && ([lang isEqualToString:@"ru"] || [lang hasPrefix:@"ru-"]));
+        NSMenu *menu=[[NSMenu alloc]initWithTitle:@"Tilewood"];
+        NSMenuItem *app=[menu addItemWithTitle:@"Tilewood" action:nil keyEquivalent:@""];
+        app.submenu=[[NSMenu alloc]initWithTitle:@"Tilewood"];
+        [app.submenu addItemWithTitle:(russian ? @"Завершить Tilewood" : @"Quit Tilewood") action:@selector(performClose:) keyEquivalent:@"q"];
+        NSMenuItem *edit=[menu addItemWithTitle:(russian ? @"Правка" : @"Edit") action:nil keyEquivalent:@""];
+        edit.submenu=[[NSMenu alloc]initWithTitle:(russian ? @"Правка" : @"Edit")];
+        [edit.submenu addItemWithTitle:(russian ? @"Копировать" : @"Copy") action:@selector(copy:) keyEquivalent:@"c"];
+        [edit.submenu addItemWithTitle:(russian ? @"Вставить" : @"Paste") action:@selector(paste:) keyEquivalent:@"v"];
+        [edit.submenu addItemWithTitle:(russian ? @"Выбрать всё" : @"Select All") action:@selector(selectAll:) keyEquivalent:@"a"];
+        NSApp.mainMenu=menu;
+        return russian;
+    }
+}
 int tw_init(void){
     @autoreleasepool {
         if(!pthread_main_np())return 0;
@@ -156,16 +173,6 @@ int tw_init(void){
         search.delegate=canvas;search.placeholderString=@"⌘F";
         search.autoresizingMask=NSViewMinXMargin|NSViewMaxYMargin;
         [canvas addSubview:search];[window makeFirstResponder:canvas];
-        NSMenu *menu=[[NSMenu alloc]initWithTitle:@"Tilewood"];
-        NSMenuItem *app=[menu addItemWithTitle:@"Tilewood" action:nil keyEquivalent:@""];
-        app.submenu=[[NSMenu alloc]initWithTitle:@"Tilewood"];
-        [app.submenu addItemWithTitle:@"Завершить Tilewood" action:@selector(performClose:) keyEquivalent:@"q"];
-        NSMenuItem *edit=[menu addItemWithTitle:@"Правка" action:nil keyEquivalent:@""];
-        edit.submenu=[[NSMenu alloc]initWithTitle:@"Правка"];
-        [edit.submenu addItemWithTitle:@"Копировать" action:@selector(copy:) keyEquivalent:@"c"];
-        [edit.submenu addItemWithTitle:@"Вставить" action:@selector(paste:) keyEquivalent:@"v"];
-        [edit.submenu addItemWithTitle:@"Выбрать всё" action:@selector(selectAll:) keyEquivalent:@"a"];
-        NSApp.mainMenu=menu;
         [window center];[window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
         return 1;
     }
@@ -297,7 +304,7 @@ int tw_action(int action,const U *path,uint64_t modified,uint64_t bytes){
         if(action==2){
             struct stat st;if(lstat(p.fileSystemRepresentation,&st))return -1;
             NSAlert *d=[NSAlert new];d.messageText=p;
-            d.informativeText=[NSString stringWithFormat:@"%lld Б\n%lld Б на диске",st.st_size,st.st_blocks*512];
+            d.informativeText=[NSString stringWithFormat:(russian ? @"%lld Б\n%lld Б на диске" : @"%lld B\n%lld B on disk"),st.st_size,st.st_blocks*512];
             [d runModal];return 1;
         }
         return -1;
@@ -306,7 +313,7 @@ int tw_action(int action,const U *path,uint64_t modified,uint64_t bytes){
 int tw_form(const U *heading,const U *spec,int mode,U *out,size_t cap){
     @autoreleasepool {
         NSAlert *dialog=[NSAlert new];dialog.messageText=string16(heading);
-        [dialog addButtonWithTitle:@"Применить"];[dialog addButtonWithTitle:@"Отмена"];
+        [dialog addButtonWithTitle:(russian ? @"Применить" : @"Apply")];[dialog addButtonWithTitle:(russian ? @"Отмена" : @"Cancel")];
         NSString *text=string16(spec);
         NSArray *lines=mode?@[text]:[text componentsSeparatedByString:@"\n"];
         CGFloat h=mode==1?310:lines.count*34;
@@ -354,8 +361,8 @@ int tw_color(unsigned rgb){
     @autoreleasepool {
         NSColorWell *well=[[NSColorWell alloc]initWithFrame:NSMakeRect(0,0,160,40)];
         well.color=color(rgb);
-        NSAlert *d=[NSAlert new];d.messageText=@"Выберите цвет";d.accessoryView=well;
-        [d addButtonWithTitle:@"Применить"];[d addButtonWithTitle:@"Отмена"];
+        NSAlert *d=[NSAlert new];d.messageText=(russian ? @"Выберите цвет" : @"Choose a color");d.accessoryView=well;
+        [d addButtonWithTitle:(russian ? @"Применить" : @"Apply")];[d addButtonWithTitle:(russian ? @"Отмена" : @"Cancel")];
         NSInteger answer=[d runModal];[well deactivate];
         if(answer!=NSAlertFirstButtonReturn)return -1;
         NSColor *c=[well.color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
