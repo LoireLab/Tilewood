@@ -49,4 +49,4 @@ else
     cp Tilewood dist/
     xvfb-run -a python3 native/fixture.py dist/Tilewood
 fi
-COPYFILE_DISABLE=1 tar -czf "$root/Tilewood-1.2.0-$target.tar.gz" -C dist .
+COPYFILE_DISABLE=1 tar -czf "$root/Tilewood-1.2.1-$target.tar.gz" -C dist .

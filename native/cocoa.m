@@ -34,7 +34,7 @@ static void nextEvent(NSDate *limit){
 static void step(void){nextEvent([NSDate distantPast]);}
 static void title(uint64_t files,uint64_t bytes){
     @autoreleasepool {
-        window.title=busy?[NSString stringWithFormat:(russian ? @"Tilewood   ·   %llu файлов    %llu МиБ    Esc" : @"Tilewood   ·   Files: %llu    %llu MiB    Esc"),files,bytes]:@"Tilewood";
+        window.title=busy?[NSString stringWithFormat:(russian ? @"Tilewood     %llu файлов    %llu МиБ    Esc" : @"Tilewood     Files: %llu    %llu MiB    Esc"),files,bytes]:@"Tilewood";
         search.enabled=!busy;
     }
 }

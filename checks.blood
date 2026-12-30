@@ -86,7 +86,7 @@ test "English formatting and locale-independent filter keys" {
     assert human(1073741824,false) == "1.0 GiB"
     assert percent(1,1000000,false) == "<0.1%"
     assert percent(50,200,false) == "25.0%"
-    assert groups(false)[0].title == "Video and audio"
+    assert groups(false)[0].title == "Video & audio"
     assert extension_label(extension("README"),false) == "(no extension)"
     assert extension_label(extension("README"),true) == "(без расширения)"
     assert entry_label(Entry { name:"Свободно", size:1 },false) == "Свободно"

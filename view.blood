@@ -163,7 +163,7 @@ fn toolbar(mut a: App) needs { Win } {
         }
         let f = a.tree.dirs[a.current].files
         let size = human(a.tree.dirs[a.current].bytes, ru)
-        label(w-245,61,223,30,if ru { "$f файлов  ·  $size" } else { "Files: $f  ·  $size" },0x8be9d4,5)
+        label(w-245,61,223,30,if ru { "Файлов: $f    $size" } else { "Files: $f    $size" },0x8be9d4,5)
     }
     command(110,x,61,36,30,"…",false)
     command(111,22,98,77,30,tr(ru, "Map", "Карта"),a.mode==0)
@@ -286,14 +286,26 @@ fn draw(mut a: App, rebuild: bool) needs { Win, IO } {
         } else {
             let legend = groups(ru)
             let cell = (w-44)/6
+            let compact = cell < 152
+            let top = if compact { h-96 } else { h-93 }
+            let height = if compact { 54 } else { 50 }
             for i in 0..6u64 {
                 let x = 22+i.to_i32()*cell
-                let s = "${human(a.sums[i], ru)} · ${percent(a.sums[i],a.tree.dirs[a.current].bytes, ru)}"
-                if a.chosen==500+i.to_i32() || (a.opts.mask & (1u64<<i))!=0 { Win.box(x,h-93,cell-4,50,0x26354a) }
-                Win.box(x+3,h-83,10,10,legend[i].rgb)
-                label(x+19,h-92,cell-20,28,legend[i].title,0xe2ebfb,0)
-                label(x+3,h-68,cell-4,24,s,0xb6c9e0,3)
-                Win.hit(500+i.to_i32(),x,h-93,cell-3,50,wide("${legend[i].title} $s"))
+                let size = human(a.sums[i], ru)
+                let share = percent(a.sums[i],a.tree.dirs[a.current].bytes, ru)
+                if a.chosen==500+i.to_i32() || (a.opts.mask & (1u64<<i))!=0 { Win.box(x,top,cell-4,height,0x26354a) }
+                if compact {
+                    Win.box(x+3,top+4,10,10,legend[i].rgb)
+                    label(x+18,top,cell-20,18,legend[i].title,0xe2ebfb,3)
+                    label(x+18,top+18,cell-20,18,size,0xb6c9e0,3)
+                    label(x+18,top+36,cell-20,18,share,0xb6c9e0,3)
+                } else {
+                    Win.box(x+3,h-83,10,10,legend[i].rgb)
+                    label(x+19,h-92,cell-20,28,legend[i].title,0xe2ebfb,0)
+                    label(x+3,h-68,84,24,size,0xb6c9e0,3)
+                    label(x+92,h-68,cell-96,24,share,0xb6c9e0,3)
+                }
+                Win.hit(500+i.to_i32(),x,top,cell-3,height,wide("${legend[i].title} $size $share"))
             }
         }
     }
@@ -307,7 +319,7 @@ fn hint(a: App) needs { Win } {
         let title = tr(ru, "Snapshot", "Снимок")
         "$title   ${formatted(a.tree.captured)}"
     } else if a.live>0 {
-        if ru { "Наблюдение   ·   ${a.elapsed} мс" } else { "Watching   ·   ${a.elapsed} ms" }
+        if ru { "Наблюдение     ${a.elapsed} мс" } else { "Watching     ${a.elapsed} ms" }
     } else if a.elapsed==0 { tr(ru, "<1 ms", "<1 мс") }
     else if ru { "${a.elapsed} мс" } else { "${a.elapsed} ms" }
     let filter = if !a.opts.extension.is_empty() {
@@ -316,14 +328,14 @@ fn hint(a: App) needs { Win } {
     } else if a.opts.mask!=0 { tr(ru, "File types selected", "Выбраны типы файлов") }
     else if a.opts.rules.enabled { tr(ru, "F3 filters active", "Применён фильтр F3") } else { "" }
     let msg = if !a.message.is_empty() { a.message.clone() }
-        else if a.tree.dirs.is_empty() { tr(ru, "Ctrl+O — open folder    ·    Ctrl+L — enter path    ·    File — open snapshot", "Ctrl+O — папка    ·    Ctrl+L — путь    ·    Файл — открыть снимок") }
+        else if a.tree.dirs.is_empty() { tr(ru, "Ctrl+O — open folder      Ctrl+L — enter path      File — open snapshot", "Ctrl+O — папка      Ctrl+L — путь      Файл — открыть снимок") }
         else if !a.summary.is_empty() { a.summary.clone() }
-        else if a.tree.metric>0 { if ru { "Не удалось измерить  ${a.tree.unknown}    ·    $timing" } else { "Unmeasured  ${a.tree.unknown}    ·    $timing" } }
-        else if !filter.is_empty() { if ru { "$filter    ·    Фильтры → Сбросить фильтры и поиск    ·    $timing" } else { "$filter    ·    Filters → Clear filters and search    ·    $timing" } }
+        else if a.tree.metric>0 { if ru { "Не удалось измерить  ${a.tree.unknown}      $timing" } else { "Unmeasured  ${a.tree.unknown}      $timing" } }
+        else if !filter.is_empty() { if ru { "$filter      Фильтры → Сбросить фильтры и поиск      $timing" } else { "$filter      Filters → Clear filters and search      $timing" } }
         else if ru {
-            "$timing    ·    Пропущено  ${a.tree.skipped}    ·    Ctrl+L — путь    ·    Ctrl+C — копировать    ·    Двойной щелчок — глубже"
+            "$timing      Пропущено  ${a.tree.skipped}      Ctrl+L — путь      Ctrl+C — копировать      Двойной щелчок — глубже"
         } else {
-            "$timing    ·    Skipped  ${a.tree.skipped}    ·    Ctrl+L — path    ·    Ctrl+C — copy    ·    Double-click to zoom in"
+            "$timing      Skipped  ${a.tree.skipped}      Ctrl+L — path      Ctrl+C — copy      Double-click to zoom in"
         }
     Win.hover(0,0,0,0,wide(msg))
 }

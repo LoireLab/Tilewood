@@ -32,7 +32,7 @@ static int output(const char *text,U *out,size_t cap){
 static void step(void){while(gtk_events_pending())gtk_main_iteration_do(FALSE);}
 static void title(uint64_t files,uint64_t bytes){
     char text[160];
-    snprintf(text,sizeof text,(russian ? "Tilewood    ·    %llu файлов    ·    %llu МиБ    ·    Esc" : "Tilewood    ·    Files: %llu    ·    %llu MiB    ·    Esc"),(unsigned long long)files,(unsigned long long)(bytes>>20));
+    snprintf(text,sizeof text,(russian ? "Tilewood      %llu файлов      %llu МиБ      Esc" : "Tilewood      Files: %llu      %llu MiB      Esc"),(unsigned long long)files,(unsigned long long)(bytes>>20));
     gtk_window_set_title(GTK_WINDOW(window),busy?text:"Tilewood");
     gtk_widget_set_sensitive(search,!busy);
 }

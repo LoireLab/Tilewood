@@ -2,9 +2,9 @@
 
 **See where your disk space went and what changed since the last scan.** Tilewood is a portable disk usage analyzer for Windows and Linux, inspired by SequoiaView.
 
-[Download for Windows or Linux](https://github.com/LoireLab/Tilewood/releases/latest) · [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [Build from source](#build-from-source) · [Русская инструкция](README.ru.md)
+[Download for Windows or Linux](https://github.com/LoireLab/Tilewood/releases/latest)&emsp;[Quick start](#quick-start)&emsp;[Benchmarks](#benchmarks)&emsp;[Build from source](#build-from-source)&emsp;[Русская инструкция](README.ru.md)
 
-> **English and Russian** · Tilewood follows your system language, defaulting to English outside Russian locales. Choose **••• → Language / Язык** to switch without restarting.
+> **English and Russian** are available. Tilewood follows the system language and uses English outside Russian locales. Choose **••• → Language / Язык** to switch without restarting.
 
 ![Tilewood on Windows showing a sample Studio folder. Forest.mp4 is the largest file at 245 MiB.](preview.png)
 
@@ -22,7 +22,7 @@ To try this, press **Ctrl+S** to save an XML snapshot outside the folder. Later,
 
 Extract the [release archive](https://github.com/LoireLab/Tilewood/releases/latest) to a writable folder. No installer or compiler is required.
 
-| Platform | Run | Tested with v1.2.0 |
+| Platform | Run | Tested with v1.2.1 |
 | --- | --- | --- |
 | Windows x64 | `Tilewood.exe` | Windows 10 Pro 22H2, build 19045. The executable is unsigned. |
 | Linux x86_64 | `./Tilewood` | Debian 12 in Docker |
@@ -32,7 +32,7 @@ Extract the [release archive](https://github.com/LoireLab/Tilewood/releases/late
 
 **Linux.** Requires a graphical session, GTK 3 and glibc 2.34 or later. The scanner skips symbolic links, special files, non-UTF-8 names and other devices. Scan each volume separately. GTK watches only the selected directory. Press **F5** after changes in subfolders. Moving files to the trash is disabled.
 
-**macOS.** The experimental AppKit port targets Apple Silicon. No verified macOS build is available for v1.2.0.
+**macOS.** The experimental AppKit port targets Apple Silicon. No verified macOS build is available for v1.2.1.
 
 ## Quick start
 

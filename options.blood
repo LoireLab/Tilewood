@@ -139,7 +139,7 @@ struct Group { title: str, extensions: str, rgb: u32 }
 
 fn groups(ru: bool) -> Vec<Group> {
     [
-        Group { title: tr(ru, "Video and audio", "Видео и аудио"), extensions: "mp4 mov mkv avi webm wav flac mp3 ogg", rgb: 0x9485ff },
+        Group { title: tr(ru, "Video & audio", "Видео и аудио"), extensions: "mp4 mov mkv avi webm wav flac mp3 ogg", rgb: 0x9485ff },
         Group { title: tr(ru, "Images", "Изображения"), extensions: "jpg jpeg png gif webp bmp psd tif svg", rgb: 0x46d6bf },
         Group { title: tr(ru, "Archives", "Архивы"), extensions: "zip 7z rar gz tar iso zst", rgb: 0xf8af61 },
         Group { title: tr(ru, "Programs", "Программы"), extensions: "exe dll msi sys pdb lib", rgb: 0x559cf8 },

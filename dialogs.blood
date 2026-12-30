@@ -65,7 +65,7 @@ fn edit_rules(ru: bool, mut o: Options) needs { Win } {
     } else {
         "Include patterns|No|Yes\t${flag(r.use_include)}\nInclude (separate with ;)\t${r.include}\nExclude patterns|No|Yes\t${flag(r.use_exclude)}\nExclude (separate with ;)\t${r.exclude}\nFilter by size|No|Yes\t${flag(r.use_size)}\nMin, bytes or K/M/G\t${r.minimum}\nMax, 0 for no limit\t${r.maximum}\nFilter by date|No|Yes\t${flag(r.use_date)}\nDate field|Modified|Created|Last accessed\t${r.date}\nFrom, YYYY-MM-DD\t${day(r.after)}\nTo, YYYY-MM-DD\t${day(r.before)}"
     }
-    let .Some(text) = ask(tr(ru, "Filters  ·  * matches any text, ? matches one character", "Фильтры  ·  * — строка, ? — один символ"), spec, 0) else { return }
+    let .Some(text) = ask(tr(ru, "Filters (* matches any text, ? matches one character)", "Фильтры (* — строка, ? — один символ)"), spec, 0) else { return }
     let v = text.split("\n")
     if v.len() != 11 { return }
     let next = Rules { enabled: true, use_include: v[0] == "1", include: v[1].clone(),

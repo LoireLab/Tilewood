@@ -104,7 +104,7 @@ fn settings(mut a:App) needs { Win } {
 fn compare(mut a:App) needs { Win,std.sys.Fs } {
     let ru = a.ru
     let menu = tr(ru, "Open XML…\nOpen TRE…", "Открыть XML…\nОткрыть TRE…")
-    for i in 0..a.opts.keep { menu.push(if ru { "\nИстория   ·   ${i+1} с конца" } else { "\nHistory   ·   #${i+1} (newest first)" }) }
+    for i in 0..a.opts.keep { menu.push(if ru { "\nИстория #${i+1} с конца" } else { "\nHistory #${i+1} (newest first)" }) }
     let id = Win.menu(wide(menu),203,130)
     if id==0 { return }
     let old = if id>=3 { cached(a,(id-3).to_u64()) } else {
@@ -145,9 +145,9 @@ fn compare(mut a:App) needs { Win,std.sys.Fs } {
         folder.bytes+=r.score
     }
     a.summary = if ru {
-        "Изменено  $changed    ·    Рост +${human(plus, ru)}    ·    Убыль −${human(minus, ru)}    ·    Логический размер"
+        "Изменено  $changed      Рост +${human(plus, ru)}      Убыль −${human(minus, ru)}      Логический размер"
     } else {
-        "Changed  $changed    ·    Growth +${human(plus, ru)}    ·    Shrinkage −${human(minus, ru)}    ·    Logical size"
+        "Changed  $changed      Growth +${human(plus, ru)}      Shrinkage −${human(minus, ru)}      Logical size"
     }
     a.diff = Tree { diff:true,dirs:[folder] }
 }
@@ -159,7 +159,7 @@ fn inspect_copies(mut a:App) needs { IO, Win, Progress, std.tasks.Tasks } {
     }
     Win.busy(1)
     defer Win.busy(0)
-    Win.hover(0,0,0,0,wide(tr(ru, "Comparing file contents    ·    Esc to cancel", "Сравниваю содержимое файлов    ·    Esc для отмены")))
+    Win.hover(0,0,0,0,wide(tr(ru, "Comparing file contents      Esc to cancel", "Сравниваю содержимое файлов      Esc для отмены")))
     let root = a.current
     let result = scope {
         let task = fork { copies(a.tree,root,ru) }
@@ -172,9 +172,9 @@ fn inspect_copies(mut a:App) needs { IO, Win, Progress, std.tasks.Tasks } {
     reset_view(mut a)
     a.mode=3
     a.summary = if ru {
-        "Групп  ${result.sets}    ·    Оценка лишнего места  ${human(result.bytes, ru)}    ·    Пропущено  ${result.skipped}"
+        "Групп  ${result.sets}      Оценка лишнего места  ${human(result.bytes, ru)}      Пропущено  ${result.skipped}"
     } else {
-        "Groups  ${result.sets}    ·    Estimated savings  ${human(result.bytes, ru)}    ·    Skipped  ${result.skipped}"
+        "Groups  ${result.sets}      Estimated savings  ${human(result.bytes, ru)}      Skipped  ${result.skipped}"
     }
     a.list = move result.rows
 }
@@ -188,7 +188,7 @@ fn metric(mut a:App) needs { Win, IO, Progress } {
     }
     if id>1 && a.tree.metric==0 {
         Win.busy(1)
-        Win.hover(0,0,0,0,wide(tr(ru, "Measuring disk usage    ·    Esc to cancel", "Измеряю выделенное место    ·    Esc для отмены")))
+        Win.hover(0,0,0,0,wide(tr(ru, "Measuring disk usage      Esc to cancel", "Измеряю выделенное место      Esc для отмены")))
         let done = measure(mut a.tree)
         Win.busy(0)
         if !done { a.message = tr(ru, "Measurement canceled", "Измерение отменено")
@@ -236,7 +236,7 @@ fn refresh(mut a: App, local:bool) needs { Win, Disk, Progress, IO, std.tasks.Ta
                 a.tree.captured=IO.now()
                 reset_view(mut a)
                 apply(mut a.tree,a.query,a.opts)
-                a.message=if ru { "Обновлена папка   ·   $path" } else { "Folder updated   ·   $path" }
+                a.message=if ru { "Обновлена папка     $path" } else { "Folder updated     $path" }
                 return
             }
         }

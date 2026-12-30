@@ -22,7 +22,7 @@ fn show_row(a:App,r:Row) needs { Win } {
             for tile in a.chart.tiles {
                 if a.list[tile.index].title==r.title {
                     let b=tile.rect
-                    Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path   ·   ${r.detail}"))
+                    Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path     ${r.detail}"))
                     break
                 }
             }
@@ -32,18 +32,18 @@ fn show_row(a:App,r:Row) needs { Win } {
     if !r.virtual {
         let child=a.tree.dirs[r.dir].items[r.index].child
         if child!=0 && a.chart.bounds.get_view(child) is .Some(b) {
-            Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path   ·   ${human(r.score, ru)}"))
+            Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path     ${human(r.score, ru)}"))
             return
         }
     }
     for tile in a.chart.tiles {
         if tile.dir==r.dir && tile.index==r.index {
             let b=tile.rect
-            Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path   ·   ${r.detail}   ${human(a.tree.dirs[r.dir].items[r.index].visible, ru)}"))
+            Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path     ${r.detail}   ${human(a.tree.dirs[r.dir].items[r.index].visible, ru)}"))
             return
         }
     }
-    Win.hover(0,0,0,0,wide("$path   ·   ${human(r.score, ru)}"))
+    Win.hover(0,0,0,0,wide("$path     ${human(r.score, ru)}"))
 }
 
 fn interact(mut a:App,event:i32,x:i32,y:i32) -> bool needs { Win,Disk,Progress,IO,std.tasks.Tasks,std.sys.Fs } {
@@ -58,7 +58,7 @@ fn interact(mut a:App,event:i32,x:i32,y:i32) -> bool needs { Win,Disk,Progress,I
         if id>=1000 && id<2000 && a.scroll+(id-1000).to_u64()<a.list.len() {
             show_row(a,a.list[a.scroll+(id-1000).to_u64()])
         } else if id>=500 && id<506 {
-            Win.hover(0,0,0,0,wide(tr(ru, "Click to highlight    ·    Double-click to filter    ·    Ctrl for multiple types    ·    Right-click for extensions", "Щелчок — выделить    ·    Двойной — фильтр    ·    Ctrl — несколько    ·    ПКМ — расширения")))
+            Win.hover(0,0,0,0,wide(tr(ru, "Click to highlight      Double-click to filter      Ctrl for multiple types      Right-click for extensions", "Щелчок — выделить      Двойной — фильтр      Ctrl — несколько      ПКМ — расширения")))
         } else if a.pin is .Some(pin) { show_row(a,pin) } else { hint(a) }
         return false
     }
@@ -139,7 +139,7 @@ fn interact(mut a:App,event:i32,x:i32,y:i32) -> bool needs { Win,Disk,Progress,I
     }
     if id==76 {
         let path=if a.pin is .Some(pin) { row_path(a.tree,pin,ru) } else { a.tree.dirs[a.current].path.clone() }
-        a.message=if Win.copy(wide(path))!=0 { if ru { "Путь скопирован    ·    $path" } else { "Path copied    ·    $path" } } else { tr(ru, "Clipboard unavailable", "Буфер обмена недоступен") }
+        a.message=if Win.copy(wide(path))!=0 { if ru { "Путь скопирован      $path" } else { "Path copied      $path" } } else { tr(ru, "Clipboard unavailable", "Буфер обмена недоступен") }
         return true
     }
     if id==101 && !a.past.is_empty() {

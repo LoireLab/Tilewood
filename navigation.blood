@@ -71,8 +71,8 @@ fn load(mut a: App, path: str, whole: bool) needs { Win, Disk, Progress, IO, std
     Win.busy(1)
     defer Win.busy(0)
     if a.width==0 { draw(mut a,true) }
-    let prefix = if a.tree.offline { if ru { "Снимок ${formatted(a.tree.captured)}    ·    " } else { "Snapshot ${formatted(a.tree.captured)}    ·    " } } else { "" }
-    Win.hover(0,0,0,0,wide(if ru { "${prefix}Сканирование    ·    Esc для отмены    ·    $base" } else { "${prefix}Scanning    ·    Esc to cancel    ·    $base" }))
+    let prefix = if a.tree.offline { if ru { "Снимок ${formatted(a.tree.captured)}      " } else { "Snapshot ${formatted(a.tree.captured)}      " } } else { "" }
+    Win.hover(0,0,0,0,wide(if ru { "${prefix}Сканирование      Esc для отмены      $base" } else { "${prefix}Scanning      Esc to cancel      $base" }))
     let start = std.perf.now_ns()
     let t = scope {
         let task = fork {
@@ -86,7 +86,7 @@ fn load(mut a: App, path: str, whole: bool) needs { Win, Disk, Progress, IO, std
     if t.cancelled {
         a.message = tr(ru, "Scan canceled", "Сканирование отменено")
     } else if t.failed {
-        a.message = if ru { "Не удалось прочитать папку  ·  $base" } else { "Could not read folder  ·  $base" }
+        a.message = if ru { "Не удалось прочитать папку    $base" } else { "Could not read folder    $base" }
     } else {
         disconnect(mut a)
         t.captured = IO.now()
@@ -160,9 +160,9 @@ fn file_menu(mut a: App, selected: i32) needs { Win, std.sys.Fs } {
     if id == 7 {
         let d = a.current
         info(if ru {
-            "${a.tree.dirs[d].path}\n\nФайлов    ${a.tree.dirs[d].files}\nПапок с данными    ${a.tree.dirs[d].folders}\nОбъём карты    ${a.tree.dirs[d].bytes} Б\nПропусков при обходе    ${a.tree.skipped}\nОбход и расчёт    ${a.elapsed} мс\nКарта    ${a.chart.width} × ${a.height - 234} · 32 бита"
+            "${a.tree.dirs[d].path}\n\nФайлов    ${a.tree.dirs[d].files}\nПапок с данными    ${a.tree.dirs[d].folders}\nОбъём карты    ${a.tree.dirs[d].bytes} Б\nПропусков при обходе    ${a.tree.skipped}\nОбход и расчёт    ${a.elapsed} мс\nКарта    ${a.chart.width} × ${a.height - 234} (32 бита)"
         } else {
-            "${a.tree.dirs[d].path}\n\nFiles    ${a.tree.dirs[d].files}\nFolders with data    ${a.tree.dirs[d].folders}\nMap size    ${a.tree.dirs[d].bytes} B\nSkipped entries    ${a.tree.skipped}\nScan and calculation    ${a.elapsed} ms\nMap    ${a.chart.width} × ${a.height - 234} · 32-bit"
+            "${a.tree.dirs[d].path}\n\nFiles    ${a.tree.dirs[d].files}\nFolders with data    ${a.tree.dirs[d].folders}\nMap size    ${a.tree.dirs[d].bytes} B\nSkipped entries    ${a.tree.skipped}\nScan and calculation    ${a.elapsed} ms\nMap    ${a.chart.width} × ${a.height - 234} (32-bit)"
         })
     }
 }
@@ -192,10 +192,10 @@ fn highlight(a: App, tile: Tile, path: str) needs { Win } {
     Win.mark(row)
     let e = a.tree.dirs[tile.dir].items[tile.index].visible
     let r = tile.rect
-    let size = if a.opts.show_size { "${human(e, ru)}   ·   " } else { "" }
-    let disk = if a.tree.capacity > 0 { if ru { "   ·   диск ${percent(e, a.tree.capacity, ru)}" } else { "   ·   drive ${percent(e, a.tree.capacity, ru)}" } } else { "" }
-    let folder = if tile.dir == a.current { "" } else { if ru { "папка ${human(a.tree.dirs[tile.dir].bytes, ru)}   ·   " } else { "folder ${human(a.tree.dirs[tile.dir].bytes, ru)}   ·   " } }
-    let desc = if ru { "${size}${folder}карта ${percent(e, a.tree.dirs[a.current].bytes, ru)}$disk    ·    $path" } else { "${size}${folder}map ${percent(e, a.tree.dirs[a.current].bytes, ru)}$disk    ·    $path" }
+    let size = if a.opts.show_size { "${human(e, ru)}     " } else { "" }
+    let disk = if a.tree.capacity > 0 { if ru { "     диск ${percent(e, a.tree.capacity, ru)}" } else { "     drive ${percent(e, a.tree.capacity, ru)}" } } else { "" }
+    let folder = if tile.dir == a.current { "" } else { if ru { "папка ${human(a.tree.dirs[tile.dir].bytes, ru)}     " } else { "folder ${human(a.tree.dirs[tile.dir].bytes, ru)}     " } }
+    let desc = if ru { "${size}${folder}карта ${percent(e, a.tree.dirs[a.current].bytes, ru)}$disk      $path" } else { "${size}${folder}map ${percent(e, a.tree.dirs[a.current].bytes, ru)}$disk      $path" }
     Win.hover(r.x, r.y, r.w, r.h, wide(desc))
     Win.path(0,0,0,0,a.opts.dir_rgb,a.opts.file_rgb)
     if a.opts.selection == 0 { return }

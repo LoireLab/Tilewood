@@ -6,7 +6,7 @@
 
 Карта диска для Windows и Linux на [Blood](https://github.com/anomalyco/blood) с интерфейсами Win32, GTK 3 и экспериментальным AppKit. Площадь плитки показывает размер файла, цвет — его тип, а рельеф помогает различить вложенные папки. Список справа и карта используют одну выборку.
 
-[Скачать сборку](https://github.com/LoireLab/Tilewood/releases/latest) · [Сравнение скорости](#скорость) · [Лицензия MIT](LICENSE)
+[Скачать сборку](https://github.com/LoireLab/Tilewood/releases/latest)&emsp;[Сравнение скорости](#скорость)&emsp;[Лицензия MIT](LICENSE)
 
 ![Карта тестовой папки с видео, изображениями и архивами](preview.png)
 
