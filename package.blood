@@ -1,13 +1,13 @@
 Package {
     name: "tilewood"
-    version: "0.2.0"
+    version: "1.0.0"
     toolchain: "0.0.28"
     entry: "tilewood.main"
     ffi: Ffi {
         symbols: ["tw_*"]
         windows: Link {
             c_sources: ["windows.c"]
-            libs: ["user32", "gdi32", "shell32", "ole32", "uuid", "comdlg32", "oleaut32", "shlwapi", "comctl32", "advapi32"]
+            libs: ["libvcruntime", "user32", "gdi32", "shell32", "ole32", "uuid", "comdlg32", "oleaut32", "oleacc", "shlwapi", "comctl32", "advapi32", "windowscodecs"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

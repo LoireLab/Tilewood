@@ -1,126 +1,276 @@
 namespace tilewood
 
-fn hit(a: App, x: i32, y: i32) -> Option<Tile> {
-    if a.tree.dirs.is_empty() { return .None }
-    if x >= a.width - 312 && x < a.width - 22 && y >= 180 {
-        let row = ((y - 180) / 42).to_u64()
-        let k = row + a.scroll
-        if row < rows(a) && k < a.tree.dirs[a.current].items.len() && a.tree.dirs[a.current].items[k].visible > 0 {
-            let r = Rect { x: a.width - 312, y: 180 + row.to_i32() * 42, w: 290, h: 42 }
-            return .Some(Tile { rect: r, dir: a.current, index: k })
-        }
-    }
-    if x >= 22 && y >= 136 && x < a.width - 328 && y < a.height - 86 {
-        for tile in a.chart.tiles {
-            if tile.rect.contains(x - 22, y - 136) {
-                let r = tile.rect
-                r.x += 22
-                r.y += 136
-                return .Some(Tile { rect: r, dir: tile.dir, index: tile.index })
-            }
+fn map_hit(a:App,x:i32,y:i32) -> Option<Tile> {
+    if x<22 || y<136 || x>=22+a.chart.width || y>=a.height-98 { return .None }
+    for tile in a.chart.tiles {
+        if tile.rect.contains(x-22,y-136) {
+            let r=tile.rect
+            r.x+=22
+            r.y+=136
+            return .Some(Tile { rect:r,dir:tile.dir,index:tile.index })
         }
     }
     .None
 }
 
-fn interact(mut a: App, event: i32, x: i32, y: i32) -> bool needs { Win, Disk, Progress, std.tasks.Tasks, std.sys.Fs } {
-    let click = event == 2
-    let top = click && y >= 16 && y < 52
-    let empty = a.tree.dirs.is_empty()
-    if event != 4 { a.message = "" }
-    if event == 1 { return true }
-    if event == 9 || (top && x >= 152 && x < 260) ||
-        (empty && click && x >= a.width / 2 - 100 && x < a.width / 2 + 100 && y >= a.height / 2 + 36 && y < a.height / 2 + 78) {
-        let buf = Vec.filled<u16>(32768, 0)
-        let n = Win.pick(mut buf)
-        if n > 0 {
-            let path = decoded(buf, n)
-            if !path.is_empty() { load(mut a, path, a.opts.drive) }
-        }
-        return true
-    }
-    if event == 13 || (click && x >= 110 && x < a.width-370 && y >= 80 && y < 125) {
-        let current = if empty || a.tree.offline { "" } else { a.tree.dirs[a.current].path.clone() }
-        let spec = "Папка или диск|${std.text.join(a.opts.history, "|")}\t$current"
-        if ask("Перейти к папке", spec, 2) is .Some(path) {
-            if !path.trim().is_empty() { load(mut a, path.trim(), a.opts.drive) }
-        }
-        return true
-    }
-    if event == 7 {
-        let buf = Vec.filled<u16>(256, 0)
-        let n = Win.query(mut buf)
-        a.query = decoded(buf,n)
-        apply(mut a.tree, a.query, a.opts)
-        a.scroll = 0
-        return true
-    }
-    if event == 16 || event == 17 {
-        preferences(mut a, event)
-        return true
-    }
-    if !empty && a.tree.dirs[a.current].bytes == 0 && (a.opts.rules.enabled || !a.query.is_empty()) &&
-        click && reset_button(a).contains(x,y) {
-        a.opts.rules.enabled = false
-        a.query = ""
-        Win.clear()
-        apply(mut a.tree, "", a.opts)
-        a.scroll = 0
-        return true
-    }
-    if top && x >= 348 && x < 519 {
-        preferences(mut a, if x < 444 { 1 } else { 2 })
-        return true
-    }
-    if (top && x >= 523 && x < 595) || event == 14 || event == 15 {
-        file_menu(mut a, if event == 14 { 6 } else if event == 15 { 3 } else { 0 })
-        return true
-    }
-    if empty { return false }
-    if event == 10 || (top && x >= 265 && x < 343) {
-        if a.tree.offline { info("Снимок не связан с диском. Откройте папку для нового обхода.")
-            return false
-        }
-        let base = a.tree.dirs[0].path.clone()
-        let old = a.tree.dirs[a.current].path.clone()
-        load(mut a, base, false)
-        if a.message.is_empty() { a.current = locate(a.tree, old) }
-        return true
-    }
-    if event == 8 || event == 12 || (click && x >= 22 && x < 98 && y >= 86 && y < 118) {
-        a.current = if event == 12 { 0 } else { a.tree.dirs[a.current].parent }
-        a.scroll = 0
-        return true
-    }
-    if event == 5 || event == 6 {
-        if event == 5 {
-            a.scroll -= std.num.min(a.scroll, 3)
-        } else {
-            for _ in 0..3 {
-                let next = a.scroll + rows(a)
-                if next >= a.tree.dirs[a.current].items.len() || a.tree.dirs[a.current].items[next].visible == 0 { break }
-                a.scroll += 1
+fn show_row(a:App,r:Row) needs { Win } {
+    let path=row_path(a.tree,r)
+    if r.virtual {
+        Win.hover(0,0,0,0,wide("$path    ${r.detail}"))
+        if a.mode==2 {
+            for tile in a.chart.tiles {
+                if a.list[tile.index].title==r.title {
+                    let b=tile.rect
+                    Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path   ·   ${r.detail}"))
+                    break
+                }
             }
         }
-        draw(mut a, false)
+        return
+    }
+    if !r.virtual {
+        let child=a.tree.dirs[r.dir].items[r.index].child
+        if child!=0 && a.chart.bounds.get_view(child) is .Some(b) {
+            Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path   ·   ${human(r.score)}"))
+            return
+        }
+    }
+    for tile in a.chart.tiles {
+        if tile.dir==r.dir && tile.index==r.index {
+            let b=tile.rect
+            Win.hover(22+b.x,136+b.y,b.w,b.h,wide("$path   ·   ${r.detail}   ${human(a.tree.dirs[r.dir].items[r.index].visible)}"))
+            return
+        }
+    }
+    Win.hover(0,0,0,0,wide("$path   ·   ${human(r.score)}"))
+}
+
+fn interact(mut a:App,event:i32,x:i32,y:i32) -> bool needs { Win,Disk,Progress,IO,std.tasks.Tasks,std.sys.Fs } {
+    let id=event%10000
+    let kind=event/10000
+    let empty=a.tree.dirs.is_empty()
+    if event==73 || kind==1 {
+        let prior=a.hover
+        a.hover=if event==73 { 0 } else { id }
+        if (prior>=500 && prior<506) || (id>=500 && id<506) { draw(mut a,false) }
+        if id>=1000 && id<2000 && a.scroll+(id-1000).to_u64()<a.list.len() {
+            show_row(a,a.list[a.scroll+(id-1000).to_u64()])
+        } else if id>=500 && id<506 {
+            Win.hover(0,0,0,0,wide("Щелчок — выделить    ·    Двойной — фильтр    ·    Ctrl — несколько    ·    ПКМ — расширения"))
+        } else if a.pin is .Some(pin) { show_row(a,pin) } else { hint(a) }
+        return false
+    }
+    if event!=4 { a.message="" }
+    if event==1 { draw(mut a,false)
         hint(a)
         return false
     }
-    if hit(a, x, y) is .Some(tile) { return pointer(mut a, tile, event) }
-    hint(a)
+    if event==74 { a.opts.panel=std.num.max(260,std.num.min(a.width/2,a.width-x-30)).to_u64()
+        return true
+    }
+    if id==116 || id==78 { switch_tab(mut a,a.tabs.len()+1,false)
+        return true
+    }
+    if id==117 || id==77 { switch_tab(mut a,a.tab,true)
+        return true
+    }
+    if id==75 || (id>=400 && id<432) {
+        let i=if id==75 { (a.tab+1)%(a.tabs.len()+1) } else { (id-400).to_u64() }
+        switch_tab(mut a,i,false)
+        return true
+    }
+    if id==9 || id==70 || id==100 || id==118 {
+        let b=Vec.filled<u16>(32768,0)
+        let n=if id==70 { Win.drop(mut b) } else { Win.pick(mut b) }
+        if n>0 {
+            let path=decoded(b,n)
+            let ext=extension(path)
+            if id==70 && (ext=="xml" || ext=="tre") { from_file(mut a,path) }
+            else { load(mut a,path,a.opts.drive) }
+        }
+        return true
+    }
+    if id==13 || id==110 {
+        let path=if empty || a.tree.offline { "" } else { a.tree.dirs[a.current].path.clone() }
+        let spec="Папка или диск|${std.text.join(a.opts.history,"|")}\t$path"
+        if ask("Перейти к папке",spec,2) is .Some(dest) {
+            if !dest.trim().is_empty() { load(mut a,dest.trim(),a.opts.drive) }
+        }
+        return true
+    }
+    if id==109 { favorites(mut a)
+        return true
+    }
+    if id==107 { settings(mut a)
+        return true
+    }
+    if id==16 || id==17 || id==105 || id==106 {
+        reset_view(mut a)
+        preferences(mut a,if id==105 { 1 } else if id==106 { 2 } else { id })
+        return true
+    }
+    if id==104 || id==14 || id==15 {
+        file_menu(mut a,if id==14 { 6 } else if id==15 { 3 } else { 0 })
+        return true
+    }
+    if id==7 || id==119 {
+        reset_view(mut a)
+        if id==119 {
+            a.opts.mask=0
+            a.opts.extension=""
+            a.opts.rules.enabled=false
+            Win.clear()
+        }
+        let b=Vec.filled<u16>(256,0)
+        let n=Win.query(mut b)
+        a.query=decoded(b,n)
+        apply(mut a.tree,a.query,a.opts)
+        return true
+    }
+    if empty { return false }
+    if id==72 { a.live=0
+        a.message="Наблюдение остановлено. Нажмите F5 для обновления."
+        return true
+    }
+    if id==10 || id==108 || id==71 { refresh(mut a,id==71)
+        return true
+    }
+    if id==76 {
+        let path=if a.pin is .Some(pin) { row_path(a.tree,pin) } else { a.tree.dirs[a.current].path.clone() }
+        a.message=if Win.copy(wide(path))!=0 { "Путь скопирован    ·    $path" } else { "Буфер обмена недоступен" }
+        return true
+    }
+    if id==101 && !a.past.is_empty() {
+        a.future.push(a.current)
+        a.current=a.past.pop() ?? 0
+        reset_view(mut a)
+        return true
+    }
+    if id==102 && !a.future.is_empty() {
+        a.past.push(a.current)
+        a.current=a.future.pop() ?? 0
+        reset_view(mut a)
+        return true
+    }
+    if id==8 || id==12 || id==103 || (id==6 && Win.ctrl()!=0) {
+        let next=if id==12 { 0 } else { a.tree.dirs[a.current].parent }
+        visit(mut a,next)
+        return true
+    }
+    if id>=200 && id<400 {
+        let k=(id%100).to_u64()
+        if k<a.crumbs.len() {
+            let dest=a.crumbs[k]
+            if id>=300 { sibling(mut a,dest) } else { visit(mut a,dest) }
+        }
+        return true
+    }
+    if id==111 { reset_view(mut a)
+        return true
+    }
+    if id==112 {
+        let n=Win.menu(wide(std.text.join(presets(),"\n")),103,130)
+        if n>0 { reset_view(mut a)
+            a.mode=1
+            a.preset=(n-1).to_u64()
+        }
+        return true
+    }
+    if id==113 { compare(mut a)
+        return true
+    }
+    if id==114 { inspect_copies(mut a)
+        return true
+    }
+    if id==115 { metric(mut a)
+        return true
+    }
+    if id>=500 && id<506 {
+        let bit=1u64<<(id-500).to_u64()
+        if kind==0 && Win.ctrl()==0 {
+            a.chosen=if a.chosen==id { 0 } else { id }
+            draw(mut a,false)
+            hint(a)
+            return false
+        }
+        reset_view(mut a)
+        a.opts.extension=""
+        if kind==3 { a.mode=1
+            a.preset=7
+            a.opts.mask=bit
+        } else if Win.ctrl()!=0 { a.opts.mask=a.opts.mask ^ bit }
+        else { a.opts.mask=if a.opts.mask==bit { 0 } else { bit } }
+        apply(mut a.tree,a.query,a.opts)
+        return true
+    }
+    if id==5 || id==6 {
+        if id==5 && Win.ctrl()!=0 && a.mode!=2 {
+            if map_hit(a,x,y) is .Some(tile) { return pointer(mut a,tile,11) }
+            return false
+        }
+        if id==5 { a.scroll-=std.num.min(a.scroll,3) }
+        else { a.scroll=std.num.min(a.scroll+3,a.list.len()-std.num.min(a.list.len(),rows(a))) }
+        draw(mut a,false)
+        hint(a)
+        return false
+    }
+    if id>=1000 && id<3000 {
+        let k=a.scroll+(id%1000).to_u64()
+        if k>=a.list.len() { return false }
+        let r=a.list[k].clone()
+        if r.virtual {
+            if a.mode==1 {
+                a.opts.extension=r.title.clone()
+                reset_view(mut a)
+                apply(mut a.tree,a.query,a.opts)
+                return true
+            }
+            a.pin=.Some(r.clone())
+            show_row(a,r)
+            return false
+        }
+        let child=a.tree.dirs[r.dir].items[r.index].child
+        if id>=2000 && child>0 {
+            if !a.expanded.remove(child) { let _=a.expanded.insert(child) }
+            return true
+        }
+        if kind==3 { return pointer(mut a,Tile { dir:r.dir,index:r.index,rect:Rect{x:0,y:0,w:0,h:0} },3) }
+        if kind==2 { visit(mut a,if child>0 { child } else { r.dir })
+            return true
+        }
+        a.pin=.Some(r.clone())
+        draw(mut a,false)
+        show_row(a,r)
+        return false
+    }
+    if id==2 || id==3 || id==4 || id==11 {
+        if map_hit(a,x,y) is .Some(tile) {
+            if a.mode==2 {
+                let r=a.list[tile.index].clone()
+                Win.hover(tile.rect.x,tile.rect.y,tile.rect.w,tile.rect.h,wide("${r.title}  ${r.detail}"))
+                if id!=4 { a.pin=.Some(move r) }
+                return false
+            }
+            return pointer(mut a,tile,id)
+        }
+        Win.mark(0)
+        if a.pin is .Some(pin) { show_row(a,pin) } else { hint(a) }
+    }
     false
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
-    provide { Win, Disk, Progress, std.tasks.PoolTasks } {
+    provide { Win, Disk, Progress, IO, std.tasks.PoolTasks } {
         if Win.init() == 0 { return 1 }
         let a = App {}
         let buf = Vec.filled<u16>(65536,0)
-        let n = Win.profile(wide(""),mut buf)
+        let n = Win.data(mut buf)
+        a.data = decoded(buf,n)
         if n > 0 {
-            let settings = std.json.decode<Options>(decoded(buf,n)) ?? Options {}
+            let settings = std.json.decode<Options>(read_data(join(a.data,"settings.json"),1048576)) ?? Options {}
             if valid_options(settings) { a.opts = move settings }
         }
+        Win.size(a.opts.window_w,a.opts.window_h)
         let args = std.os.args()
         if args.len() >= 2 && (args[0] == "-f" || args[0] == "/f") {
             from_file(mut a, args[1])
@@ -142,13 +292,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             let y = 0i32
             let event = Win.poll(mut x, mut y)
             if event == 0 { break }
-            if interact(mut a, event, x, y) {
+            if interact(mut a,event,x,y) {
                 draw(mut a, true)
                 hint(a)
             }
         }
         remember(mut a)
-        let _ = Win.profile(wide(std.json.encode(a.opts)), mut buf)
+        Win.dimensions(mut a.opts.window_w,mut a.opts.window_h)
+        persist(mut a)
         0
     }
 }

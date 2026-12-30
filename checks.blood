@@ -44,10 +44,10 @@ test "two proportional rectangles in landscape and portrait" {
     }
 }
 
-test "long drive and UNC search patterns" {
-    assert pattern("C:\\") == "\\\\?\\C:\\*"
-    assert pattern("\\\\host\\share") == "\\\\?\\UNC\\host\\share\\*"
-    assert pattern("folder") == "folder\\*"
+test "long drive and UNC paths for native file handles" {
+    assert disk_path("C:\\") == wide("\\\\?\\C:\\")
+    assert disk_path("\\\\host\\share") == wide("\\\\?\\UNC\\host\\share")
+    assert disk_path("folder") == wide("folder")
 }
 
 test "system directory enumeration reports missing root" {
@@ -219,4 +219,116 @@ test "mask filters can be disabled separately without losing the source" {
     o.rules.use_include = false
     apply(mut t, "", o)
     assert t.dirs[0].bytes == 10 && o.rules.include == "*.png"
+}
+
+test "portable cache validates bytes and restores metadata offline" {
+    let t = Tree { captured:123, dirs:[
+        Folder { path:"D:\\", items:[Entry { name:"ёж",size:0,child:1 }] },
+        Folder { path:"D:\\ёж", items:[Entry { name:"ёж.Mp4",size:777,modified:42 }] }
+    ] }
+    let b = pack_tree(t)
+    let restored = unpack(b.view_of()) ?? Tree {}
+    assert restored.offline && restored.captured==123
+    apply(mut restored,"",Options {})
+    assert restored.dirs[0].bytes==777 && restored.dirs[1].items[0].modified==42
+    assert legend_totals(restored,0)==[777u64,0,0,0,0,0]
+    assert unpack(b.view_of()[0..b.len()-1]).is_none()
+    t.dirs[0].items[0].child=3
+    let invalid=pack_tree(t)
+    assert unpack(invalid.view_of()).is_none()
+}
+
+test "the six category predicates agree with the palette" {
+    let kinds=groups()
+    for i in 0..kinds.len() {
+        for ext in std.text.split_whitespace(kinds[i].extensions) {
+            assert kind_of("file.$ext").to_u64()==i
+        }
+    }
+    assert kind_of("фото.PnG")==1 && kind_of("a.tar.GZ")==2 && kind_of("undotted")==5
+    assert extension("D:\\folder.1\\noext")=="(без расширения)"
+}
+
+test "legend, extension and allocation share the same filtered data" {
+    let t=Tree { dirs:[Folder { path:"X:\\", items:[
+        Entry { name:"a.png",size:30,category:1,allocated:4096 },
+        Entry { name:"B.PNG",size:30,category:1,allocated:4096,alias:true },
+        Entry { name:"c.txt",size:8,category:4,allocated:4096 },
+        Entry { name:"x",size:10 }
+    ] }] }
+    let o=Options { mask:18 }
+    apply(mut t,"",o)
+    assert t.dirs[0].bytes==68 && t.dirs[0].files==3
+    assert ranking(t,0,7,0)[0].score==60
+    o.extension="png"
+    t.metric=1
+    apply(mut t,"",o)
+    assert t.dirs[0].bytes==8192
+    t.metric=2
+    apply(mut t,"",o)
+    assert t.dirs[0].bytes==4096
+    t.metric=0
+    apply(mut t,"",Options {})
+    assert t.dirs[0].bytes==78
+}
+
+test "rankings include nested objects and limit only top lists" {
+    let now=864000000000u64*500
+    let t=Tree { dirs:[
+        Folder {path:"root",items:[Entry{name:"dir",child:1,size:0},Entry{name:"empty",child:2,size:0}]},
+        Folder {path:"root\\dir"}, Folder {path:"root\\empty"}
+    ] }
+    for i in 1..281u64 { t.dirs[1].items.push(Entry { name:"$i.bin",size:i,modified:1 }) }
+    t.dirs[1].items.push(Entry { name:"huge",size:1073741825,created:now,modified:now })
+    apply(mut t,"",Options {})
+    assert ranking(t,0,0,now).len()==100
+    assert ranking(t,0,0,now)[99].score==182
+    assert ranking(t,0,1,now).len()==1
+    assert ranking(t,0,2,now).len()==1
+    assert ranking(t,0,3,now).len()==280
+    assert ranking(t,0,4,now).len()==1
+    assert ranking(t,0,5,now).len()==1
+    assert ranking(t,0,6,now)[0].score==281
+    let expanded=Set.new<u64>()
+    let _=expanded.insert(1)
+    let rows=Vec.new<Row>()
+    children(t,0,expanded,0,mut rows)
+    assert rows.len()==282 && rows[1].depth==1
+}
+
+test "file deltas keep direction, removals and additions" {
+    let old=Tree {dirs:[Folder {path:"r",items:[
+        Entry{name:"gone",size:60},Entry{name:"less",size:50},Entry{name:"more",size:10},Entry{name:"same",size:1}
+    ]}]}
+    let next=Tree {dirs:[Folder {path:"r",items:[
+        Entry{name:"new",size:100},Entry{name:"less",size:20},Entry{name:"more",size:20},Entry{name:"same",size:1}
+    ]}]}
+    apply(mut old,"",Options {})
+    apply(mut next,"",Options {})
+    let items=changes(old,next,0,false)
+    assert items.len()==4 && items[0].color==0x68aeff && items[1].score==60
+    assert items[2].color==0x53d5a4 && items[3].color==0xf47782
+    assert changes(next,next,0,false).is_empty()
+    assert changes(next,next,0,true)[0].score==next.dirs[0].bytes
+}
+
+test "reports quote CSV and encode UTF-8 JSON" {
+    let t=Tree {dirs:[Folder {path:"=a",items:[Entry{name:"ё.jpg",size:99}]}]}
+    apply(mut t,"",Options {})
+    assert export_files(t,0,false).contains("\"'=a\\ё.jpg\",99,0")
+    let records=std.json.decode<Vec<Record>>(export_files(t,0,true)) ?? []
+    assert records.len()==1 && records[0].path=="=a\\ё.jpg" && records[0].bytes==99
+}
+
+test "tab switching retains folder history and keeps only one active tree" {
+    provide { Win } {
+        let a=App {tree:Tree {dirs:[Folder {path:"a"},Folder {path:"b"}]}}
+        visit(mut a,1)
+        switch_tab(mut a,1,false)
+        assert a.tree.dirs.is_empty() && a.tabs.len()==1
+        switch_tab(mut a,0,false)
+        assert a.current==1 && a.past==[0u64]
+        switch_tab(mut a,0,true)
+        assert a.tree.dirs.is_empty() && a.tabs.is_empty()
+    }
 }

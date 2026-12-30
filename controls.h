@@ -9,7 +9,7 @@ void tw_path(int x,int y,int w,int h,unsigned dir,unsigned file) {
     if (w > 0 && h > 0 && path_count < 128) {
         RECT r = {x,y,x+w,y+h};
         path_rects[path_count++] = r;
-        InvalidateRect(win,&r,FALSE);
+        invalidate(r);
     }
 }
 
@@ -23,7 +23,7 @@ int tw_menu(const WCHAR *lines, int x, int y) {
         UINT flags = *p=='+' ? MF_CHECKED : *p=='!' ? MF_GRAYED : 0;
         AppendMenuW(menu,flags,++n,p+(flags!=0));
     }
-    POINT pt={x,y};
+    POINT pt={px(x),px(y)};
     if(x<0) GetCursorPos(&pt); else ClientToScreen(win,&pt);
     int result=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,win,NULL);
     DestroyMenu(menu);
@@ -33,24 +33,29 @@ int tw_menu(const WCHAR *lines, int x, int y) {
 
 static int answer;
 static LRESULT CALLBACK form_proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp) {
+    if(msg==WM_ERASEBKGND){
+        RECT r;GetClientRect(wnd,&r);
+        SetDCBrushColor((HDC)wp,surface(0x151f2f));
+        FillRect((HDC)wp,&r,GetStockObject(DC_BRUSH));return 1;
+    }
     if (msg==WM_CLOSE) { answer=IDCANCEL; return 0; }
     if (msg==WM_COMMAND && (LOWORD(wp)==IDOK || LOWORD(wp)==IDCANCEL)) {
         answer=LOWORD(wp);
         return 0;
     }
     if (msg==WM_CTLCOLORSTATIC || msg==WM_CTLCOLOREDIT) {
-        COLORREF bg=rgb(msg==WM_CTLCOLORSTATIC ? 0x151f2f : 0x26354a);
+        COLORREF bg=surface(msg==WM_CTLCOLORSTATIC ? 0x151f2f : 0x26354a);
         SetDCBrushColor((HDC)wp,bg);
         SetBkColor((HDC)wp,bg);
-        SetTextColor((HDC)wp,rgb(0xe4edf9));
+        SetTextColor((HDC)wp,surface(0xe4edf9));
         return (LRESULT)GetStockObject(DC_BRUSH);
     }
     return DefWindowProcW(wnd,msg,wp,lp);
 }
 
 static HWND control(HWND parent,LPCWSTR cls,LPCWSTR text,DWORD flags,int x,int y,int w,int h,int id) {
-    HWND c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|flags,x,y,w,h,parent,(HMENU)(INT_PTR)id,NULL,NULL);
-    SendMessageW(c,WM_SETFONT,(WPARAM)fonts[0],TRUE);
+    HWND c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|flags,px(x),px(y),px(w),px(h),parent,(HMENU)(INT_PTR)id,NULL,NULL);
+    SendMessageW(c,WM_SETFONT,(WPARAM)SendMessageW(search,WM_GETFONT,0,0),TRUE);
     return c;
 }
 
@@ -76,7 +81,7 @@ int tw_form(const WCHAR *title,const WCHAR *spec,int mode,WCHAR *out,size_t cap)
     RECT r;
     GetWindowRect(win,&r);
     HWND dlg=CreateWindowExW(WS_EX_DLGMODALFRAME,L"TilewoodForm",title,
-        WS_CAPTION|WS_SYSMENU|WS_POPUP,(r.left+r.right-580)/2,(r.top+r.bottom-h)/2,580,h,win,NULL,GetModuleHandleW(NULL),NULL);
+        WS_CAPTION|WS_SYSMENU|WS_POPUP,(r.left+r.right-px(580))/2,(r.top+r.bottom-px(h))/2,px(580),px(h),win,NULL,GetModuleHandleW(NULL),NULL);
     if (!dlg) { free(copy); return -1; }
     HWND inputs[14]={0};
     int choices[14]={0}, n=0;
@@ -198,9 +203,9 @@ int tw_print(void) {
     DOCINFOW doc={.cbSize=sizeof doc,.lpszDocName=L"Tilewood"};
     int ok=StartDocW(p.hDC,&doc)>0;
     if(ok) {
-        double scale=min((double)GetDeviceCaps(p.hDC,HORZRES)/(width-350),(double)GetDeviceCaps(p.hDC,VERTRES)/(height-222));
-        ok=StartPage(p.hDC)>0 && StretchBlt(p.hDC,0,0,(int)((width-350)*scale),(int)((height-222)*scale),
-            frame,22,136,width-350,height-222,SRCCOPY) && EndPage(p.hDC)>0;
+        double scale=min((double)GetDeviceCaps(p.hDC,HORZRES)/(splitter-30),(double)GetDeviceCaps(p.hDC,VERTRES)/(height-234));
+        ok=StartPage(p.hDC)>0 && StretchBlt(p.hDC,0,0,(int)((splitter-30)*scale),(int)((height-234)*scale),
+            frame,22,136,splitter-30,height-234,SRCCOPY) && EndPage(p.hDC)>0;
         if(ok) ok=EndDoc(p.hDC)>0; else AbortDoc(p.hDC);
     }
     DeleteDC(p.hDC);
@@ -240,15 +245,4 @@ int tw_action(int action,const WCHAR *path,uint64_t modified,uint64_t bytes) {
     if(item) IShellItem_Release(item);
     if(op) IFileOperation_Release(op);
     return FAILED(hr) ? -1 : !aborted;
-}
-
-int tw_profile(const WCHAR *value,WCHAR *buf,size_t cap) {
-    if(GetEnvironmentVariableW(L"TILEWOOD_PORTABLE",NULL,0)) return 0;
-    if (*value) {
-        RegSetKeyValueW(HKEY_CURRENT_USER,L"Software\\Tilewood",L"Settings",REG_SZ,value,(DWORD)(wcslen(value)+1)*2);
-        return 0;
-    }
-    DWORD bytes=(DWORD)cap*2;
-    if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Tilewood",L"Settings",RRF_RT_REG_SZ,NULL,buf,&bytes)!=ERROR_SUCCESS) return 0;
-    return (int)wcslen(buf);
 }

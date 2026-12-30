@@ -116,6 +116,8 @@ fn preferences(mut a: App, menu: i32) needs { Win, std.sys.Fs } {
         if id == 2 { o.rules.enabled = !o.rules.enabled }
         if id == 3 {
             o.rules = Rules {}
+            o.mask = 0
+            o.extension = ""
             a.query = ""
             Win.clear()
         }

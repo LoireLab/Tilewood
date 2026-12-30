@@ -1,12 +1,13 @@
 namespace tilewood
 
 shareable extern service Disk {
-    fn start(@ptr pattern: [u16]) -> u64 = "tw_start"
-    fn next(handle: u64, mut name: [u16], mut size: u64, mut kind: i32, mut dates: [u64]) -> i32 = "tw_next"
+    fn start(path: [u8]) -> u64 = "tw_start"
+    fn next(handle: u64, mut name: [u8], mut size: u64, mut kind: i32, mut dates: [u64]) -> i32 = "tw_next"
     fn close(handle: u64) = "tw_close"
 }
 
-extern service Progress {
+shareable extern service Progress {
+    fn wake() = "tw_wake"
     fn progress(files: u64, bytes: u64) -> i32 = "tw_progress"
 }
 
@@ -20,6 +21,10 @@ struct Entry {
     modified: u64 = 0
     accessed: u64 = 0
     space: bool = false
+    category: u8 = 5
+    counted: bool = false
+    alias: bool = false
+    allocated: u64 = 0
 }
 
 struct Folder {
@@ -38,18 +43,14 @@ struct Tree {
     failed: bool = false
     offline: bool = false
     capacity: u64 = 0
+    diff: bool = false
+    captured: u64 = 0
+    metric: u64 = 0
+    unknown: u64 = 0
 }
 
 fn join(base: str, name: str) -> str {
     if base.ends_with("\\") { "$base$name" } else { "$base\\$name" }
-}
-
-fn pattern(path: str) -> str {
-    let glob = join(path, "*")
-    if glob.starts_with("\\\\?\\") { return glob }
-    if glob.starts_with("\\\\") { return "\\\\?\\UNC\\${glob[2..glob.len()]}" }
-    if glob.len() >= 3 && glob.byte(1) == 58 && glob.byte(2) == 92 { return "\\\\?\\$glob" }
-    glob
 }
 
 struct Batch {
@@ -60,12 +61,35 @@ struct Batch {
     failed: bool = false
 }
 
+fn kind_of(name: str) -> u8 {
+    let end = name.len()
+    let from = end
+    let upper = false
+    while from > 1 && end - from <= 4 {
+        from -= 1
+        if std.text.is_ascii_upper(name.byte(from)) { upper = true }
+        if name.byte(from) == 46 {
+            let suffix = name[from+1..end].clone()
+            let key = if upper { std.text.ascii_lower_str(suffix) } else { move suffix }
+            return match key {
+                "mp4" | "mov" | "mkv" | "avi" | "webm" | "wav" | "flac" | "mp3" | "ogg" => 0,
+                "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "psd" | "tif" | "svg" => 1,
+                "zip" | "7z" | "rar" | "gz" | "tar" | "iso" | "zst" => 2,
+                "exe" | "dll" | "msi" | "sys" | "pdb" | "lib" => 3,
+                "doc" | "docx" | "pdf" | "txt" | "xls" | "xlsx" | "pptx" | "md" | "csv" => 4,
+                _ => 5,
+            }
+        }
+    }
+    5
+}
+
 fn read_dir(path: str) -> Batch needs { Disk } {
-    let handle = Disk.start(std.sys.utf8_to_utf16_nul(pattern(path)))
+    let handle = Disk.start(path)
     if handle == 0 { return Batch { skipped: 1, failed: true } }
     defer Disk.close(handle)
     let result = Batch {}
-    let buf = Vec.filled<u16>(260, 0)
+    let buf = Vec.filled<u8>(1024, 0)
     let dates = Vec.filled<u64>(3, 0)
     loop {
         let size = 0u64
@@ -80,13 +104,14 @@ fn read_dir(path: str) -> Batch needs { Disk } {
             continue
         }
         if buf[0] == 46 && (n == 1 || (n == 2 && buf[1] == 46)) { continue }
-        let name = std.sys.utf16_slice_to_utf8(buf.view_of()[0..n.to_u64()]) ?? ""
+        let name = std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()]) ?? ""
         if name.is_empty() {
             result.skipped += 1
             continue
         }
         let item = Entry { name, size, attrs: flags.to_u32(), created: dates[0], modified: dates[1], accessed: dates[2] }
         if (flags & 16) == 0 {
+            item.category = kind_of(item.name)
             result.files += 1
             result.bytes += size
         }
@@ -104,9 +129,9 @@ fn scan(path: str) -> Tree needs { Disk, Progress, std.tasks.Tasks } {
     let i = 0u64
     while i < tree.dirs.len() {
         // Workers enumerate independently. Only the UI thread assigns tree indices.
-        let end = std.num.min(i + 1024, tree.dirs.len())
+        let end = std.num.min(i + 3072, tree.dirs.len())
         let group = tree.dirs.view_of()[i..end]
-        let results = std.tasks.par_map_dynamic(group, 2) { dir => read_dir(dir.path) }
+        let results = std.tasks.par_map_dynamic(group, 4) { dir => read_dir(dir.path) }
         for batch in move results {
             if i == 0 { tree.failed = batch.failed }
             tree.skipped += batch.skipped

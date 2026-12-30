@@ -20,26 +20,71 @@ fn remember(mut a: App) {
     a.opts.history = move history
 }
 
-fn load(mut a: App, path: str, whole: bool) needs { Win, Disk, Progress, std.tasks.Tasks } {
-    let target = path.replace("/", "\\")
+fn reset_view(mut a: App) {
+    a.scroll = 0
+    a.expanded = Set.new<u64>()
+    a.mode = 0
+    a.diff = Tree {}
+    a.summary = ""
+    a.pin = .None
+    a.hover = 0
+    a.chosen = 0
+}
+
+fn visit(mut a: App, dest: u64) {
+    if a.current == dest { return }
+    a.past.push(a.current)
+    a.future = []
+    a.current = dest
+    reset_view(mut a)
+}
+
+fn disconnect(mut a: App) needs { Win } {
+    if a.live>0 { let _ = Win.watch(wide("")) }
+    a.live = 0
+    a.past = []
+    a.future = []
+    reset_view(mut a)
+}
+
+fn load(mut a: App, path: str, whole: bool) needs { Win, Disk, Progress, IO, std.tasks.Tasks, std.sys.Fs } {
+    let target = std.path.normalize_in(.Windows,path)
     let drive = target.len() >= 3 && target.byte(1) == 58 && target.byte(2) == 92
     let base = if whole && drive { target[0..3].clone() } else { target.clone() }
     remember(mut a)
+    if a.tree.dirs.is_empty() && a.opts.keep>0 {
+        for age in 0..a.opts.keep {
+            if cached(a,age) is .Some(saved) {
+                if saved.dirs[0].path != base { continue }
+                a.tree = move saved
+                apply(mut a.tree,a.query,a.opts)
+                draw(mut a,true)
+                break
+            }
+        }
+    }
     Win.busy(1)
     defer Win.busy(0)
-    let w = 0i32
-    let h = 0i32
-    Win.begin(mut w, mut h)
-    label(0, h / 2 - 54, w, 44, "Сканирование    •    Esc для отмены", 0x63e1c4, 10)
-    label(30, h / 2, w - 60, 40, base, 0xcbdaf0, 24)
-    Win.present()
+    if a.width==0 { draw(mut a,true) }
+    let prefix = if a.tree.offline { "Снимок ${formatted(a.tree.captured)}    ·    " } else { "" }
+    Win.hover(0,0,0,0,wide("${prefix}Сканирование    ·    Esc для отмены    ·    $base"))
     let start = std.perf.now_ns()
-    let t = scan(base)
+    let t = scope {
+        let task = fork {
+            let tree = scan(base)
+            Progress.wake()
+            tree
+        }
+        while !task.is_finished() { Win.pump() }
+        task.join_ok()
+    }
     if t.cancelled {
         a.message = "Сканирование отменено"
     } else if t.failed {
         a.message = "Не удалось прочитать папку  ·  $base"
     } else {
+        disconnect(mut a)
+        t.captured = IO.now()
         let free = 0u64
         t.capacity = Win.capacity(wide(base), mut free)
         if free > 0 && drive && base.len() == 3 {
@@ -62,6 +107,7 @@ fn from_file(mut a: App, path: str) needs { Win, std.sys.Fs } {
     remember(mut a)
     let tree = move t
     apply(mut tree, a.query, a.opts)
+    disconnect(mut a)
     a.tree = move tree
     a.current = 0
     a.scroll = 0
@@ -72,7 +118,7 @@ fn file_menu(mut a: App, selected: i32) needs { Win, std.sys.Fs } {
     let id = selected
     if id == 0 {
         let disabled = if a.tree.dirs.is_empty() { "!" } else { "" }
-        id = Win.menu(wide("Открыть дерево XML…\nОткрыть дерево TRE…\n-\n${disabled}Сохранить дерево XML…\tCtrl+S\n${disabled}Сохранить дерево TRE…\n${disabled}Сохранить карту BMP…\n${disabled}Печать…\tCtrl+P\n-\n${disabled}Свойства карты"), 528, 54)
+        id = Win.menu(wide("Открыть дерево XML…\nОткрыть дерево TRE…\n-\n${disabled}Сохранить дерево XML…\tCtrl+S\n${disabled}Сохранить дерево TRE…\n${disabled}Сохранить карту BMP…\n${disabled}Печать…\tCtrl+P\n-\n${disabled}Свойства карты\n-\n${disabled}Карта PNG…\n${disabled}Файлы CSV…\n${disabled}Файлы JSON…"), 242, 54)
     }
     if id == 1 || id == 2 {
         from_file(mut a, choose(if id == 1 { "xml" } else { "tre" }, false))
@@ -92,9 +138,17 @@ fn file_menu(mut a: App, selected: i32) needs { Win, std.sys.Fs } {
         if !name.is_empty() { write_data(name, bitmap(a.chart)) }
     }
     if id == 6 && Win.print() < 0 { info("Ошибка печати") }
+    if id == 8 {
+        let name = choose("png",true)
+        if !name.is_empty() && Win.png(wide(name),a.chart.pixels,a.chart.width,a.height-234)==0 { info("Не удалось записать PNG.") }
+    }
+    if id == 9 || id == 10 {
+        let name = choose(if id==9 { "csv" } else { "json" },true)
+        if !name.is_empty() { write_data(name,export_files(a.tree,a.current,id==10)) }
+    }
     if id == 7 {
         let d = a.current
-        info("${a.tree.dirs[d].path}\n\nФайлов    ${a.tree.dirs[d].files}\nПапок с данными    ${a.tree.dirs[d].folders}\nОбъём карты    ${a.tree.dirs[d].bytes} Б\nПропусков при обходе    ${a.tree.skipped}\nОбход и расчёт    ${a.elapsed} мс\nКарта    ${a.width - 350} × ${a.height - 222} · 32 бита")
+        info("${a.tree.dirs[d].path}\n\nФайлов    ${a.tree.dirs[d].files}\nПапок с данными    ${a.tree.dirs[d].folders}\nОбъём карты    ${a.tree.dirs[d].bytes} Б\nПропусков при обходе    ${a.tree.skipped}\nОбход и расчёт    ${a.elapsed} мс\nКарта    ${a.chart.width} × ${a.height - 234} · 32 бита")
     }
 }
 
@@ -106,6 +160,19 @@ fn percent(size: u64, total: u64) -> str {
 }
 
 fn highlight(a: App, tile: Tile, path: str) needs { Win } {
+    let row = 0i32
+    let ancestor = tile.dir
+    while ancestor!=a.current && a.tree.dirs[ancestor].parent!=a.current { ancestor=a.tree.dirs[ancestor].parent }
+    for k in a.scroll..std.num.min(a.scroll+rows(a),a.list.len()) {
+        if a.list[k].virtual { continue }
+        let d = a.list[k].dir
+        let j = a.list[k].index
+        if d==tile.dir && j==tile.index { row=1000+(k-a.scroll).to_i32()
+            break
+        }
+        if d==a.current && ancestor!=a.current && a.tree.dirs[d].items[j].child==ancestor { row=1000+(k-a.scroll).to_i32() }
+    }
+    Win.mark(row)
     let e = a.tree.dirs[tile.dir].items[tile.index].visible
     let r = tile.rect
     let size = if a.opts.show_size { "${human(e)}   ·   " } else { "" }
@@ -146,11 +213,12 @@ fn pointer(mut a: App, tile: Tile, event: i32) -> bool needs { Win } {
         let no = if a.tree.offline || space { "!" } else { "" }
         let rm = if child > 0 { "!" } else { no.clone() }
         action = Win.menu(wide("На уровень ниже\tEnter\nНа уровень выше\tBackspace\nК папке файла\nВ корень\tHome\n-\n${no}Показать в Проводнике\n${no}Открыть…\n${no}Свойства…\n${rm}В корзину…\n${no}Свойства папки…"), -1, -1)
-    } else if event == 2 && tile.rect.x < a.width - 312 {
+    } else if event == 2 {
         // Single click keeps the selection. Double click or Enter steps down.
-        highlight(a, tile, path)
+        a.pin = .Some(Row { dir:d,index:i })
+        highlight(a,tile,path)
         return false
-    } else if event == 2 && child == 0 { action = 5 }
+    }
     if action == 0 { return false }
     if action >= 5 {
         if a.tree.offline || space || (action == 8 && child > 0) { return false }
@@ -170,7 +238,7 @@ fn pointer(mut a: App, tile: Tile, event: i32) -> bool needs { Win } {
             }
             apply(mut a.tree, a.query, a.opts)
             a.message = "Файл отправлен в корзину. Для обновления места на диске нажмите F5."
-            a.scroll = 0
+            reset_view(mut a)
             return true
         }
         return false
@@ -181,7 +249,6 @@ fn pointer(mut a: App, tile: Tile, event: i32) -> bool needs { Win } {
     if action == 2 { next = a.tree.dirs[a.current].parent }
     if action == 3 { next = if child > 0 { child } else { d } }
     if action == 4 { next = 0 }
-    a.current = next
-    a.scroll = 0
+    visit(mut a,next)
     true
 }

@@ -1,0 +1,164 @@
+namespace tilewood
+
+struct Row {
+    dir: u64 = 0
+    index: u64 = 0
+    depth: u64 = 0
+    score: u64 = 0
+    title: str = ""
+    detail: str = ""
+    color: u32 = 0
+    virtual: bool = false
+}
+
+fn extension(name: str) -> str {
+    std.text.ascii_lower_str(std.path.extension_in(.Windows,name) ?? "(без расширения)")
+}
+
+fn row_path(t: Tree, r: Row) -> str {
+    if r.virtual { return r.title.clone() }
+    join(t.dirs[r.dir].path, t.dirs[r.dir].items[r.index].name)
+}
+
+fn children(t: Tree, root: u64, expanded: Set<u64>, depth: u64, mut rows: Vec<Row>) {
+    for k in 0..t.dirs[root].items.len() {
+        let size = t.dirs[root].items[k].visible
+        if size == 0 { break }
+        let child = t.dirs[root].items[k].child
+        rows.push(Row { dir: root, index: k, depth, score: size })
+        if child != 0 && expanded.contains(child) && depth < 128 {
+            children(t,child,expanded,depth + 1,mut rows)
+        }
+    }
+}
+
+fn branch(t: Tree, root: u64) -> Vec<u64> {
+    let ids: Vec<u64> = [root]
+    let n = 0u64
+    while n < ids.len() {
+        let d = ids[n]
+        for e in t.dirs[d].items {
+            if e.child != 0 && e.visible > 0 { ids.push(e.child) }
+        }
+        n += 1
+    }
+    ids
+}
+
+fn legend_totals(t: Tree, root: u64) -> Vec<u64> {
+    let amounts = Vec.filled<u64>(6,0)
+    let ids: Vec<u64> = [root]
+    let n = 0u64
+    while n < ids.len() {
+        for e in t.dirs[ids[n]].items {
+            if e.visible == 0 { break }
+            if e.child > 0 { ids.push(e.child) }
+            else if !e.space { amounts[e.category.to_u64()] += e.visible }
+        }
+        n += 1
+    }
+    amounts
+}
+
+fn ranking(t: Tree, root: u64, mode: u64, now: u64) -> Vec<Row> {
+    let rows = Vec.new<Row>()
+    let names = Map.new<str,u64>()
+    let day_ticks = 864000000000u64
+    let cutoff = 0u64
+    let walk: Vec<u64> = [root]
+    let n = 0u64
+    while n < walk.len() {
+        let d = walk[n]
+        n += 1
+        for k in 0..t.dirs[d].items.len() {
+            let size = t.dirs[d].items[k].visible
+            let child = t.dirs[d].items[k].child
+            if child != 0 && (size > 0 || mode == 5) { walk.push(child) }
+            if mode == 5 {
+                if child > 0 && t.dirs[child].items.is_empty() {
+                    rows.push(Row { dir: d, index: k })
+                }
+                continue
+            }
+            if size == 0 || t.dirs[d].items[k].space { continue }
+            if mode == 7 {
+                if child != 0 { continue }
+                let key = extension(t.dirs[d].items[k].name)
+                let old = names.get(key) ?? 0
+                names.insert(move key,old+size)
+                continue
+            }
+            let score = size
+            if mode == 6 {
+                if child == 0 { continue }
+                score = t.dirs[child].files
+            } else if mode == 1 {
+                if child == 0 { continue }
+            } else {
+                if child != 0 { continue }
+                if mode == 2 && size <= 1073741824 { continue }
+                let modified = t.dirs[d].items[k].modified
+                if mode == 3 && (modified == 0 || modified >= now - std.num.min(now,365*day_ticks)) { continue }
+                if mode == 4 && (t.dirs[d].items[k].created < now - std.num.min(now,7*day_ticks) || size < 104857600) { continue }
+            }
+            if (mode == 0 || mode == 1 || mode == 6) && score <= cutoff { continue }
+            rows.push(Row { dir: d, index: k, score })
+            if (mode == 0 || mode == 1 || mode == 6) && rows.len() >= 256 {
+                rows.sort_by { a,b => b.score.cmp(a.score) }
+                rows.truncate(100)
+                cutoff = rows[99].score
+            }
+        }
+    }
+    if mode == 7 {
+        for key in names.keys_view() {
+            rows.push(Row { title: key.clone(), score: names.get(key) ?? 0, virtual: true })
+        }
+    }
+    rows.sort_by { a,b => b.score.cmp(a.score) }
+    if (mode == 0 || mode == 1 || mode == 6) && rows.len() > 100 { rows.truncate(100) }
+    rows
+}
+
+fn delta_row(path: str, old: u64, current: u64, fresh: bool) -> Row {
+    let up = current > old
+    let diff = if up { current-old } else { old-current }
+    let prefix = if fresh { "Новый  +" } else if up { "+" } else if diff == 0 { "" } else { "−" }
+    let c = if fresh { 0x68aeffu32 } else if up { 0xf47782u32 }
+        else if diff == 0 { 0x8591abu32 } else { 0x53d5a4u32 }
+    Row { virtual: true, title: path.clone(), detail: "$prefix${human(diff)}", score: diff, color: c }
+}
+
+// Aggregate by full file path. Renames are a removal plus an addition.
+fn changes(old: Tree, current: Tree, root: u64, include_same:bool) -> Vec<Row> {
+    let same=0u64
+    let previous = Map.new<str,u64>()
+    let start = locate(old,current.dirs[root].path)
+    for d in branch(old,start) {
+        for e in old.dirs[d].items {
+            if e.child == 0 && e.counted && !e.space {
+                previous.insert(join(old.dirs[d].path,e.name),e.visible)
+            }
+        }
+    }
+    let rows = Vec.new<Row>()
+    for d in branch(current,root) {
+        for e in current.dirs[d].items {
+            if e.child != 0 || !e.counted || e.space { continue }
+            let path = join(current.dirs[d].path,e.name)
+            let was = previous.remove(path)
+            let fresh = was.is_none()
+            let size = was ?? 0
+            if fresh || size != e.visible { rows.push(delta_row(path,size,e.visible,fresh)) }
+            else { same+=size }
+        }
+    }
+    if include_same && same>0 {
+        rows.push(Row {virtual:true,title:"Без изменений",score:same,detail:human(same),color:0x8591ab})
+    }
+    for path in previous.keys_view() {
+        rows.push(delta_row(path,previous.get(path) ?? 0,0,false))
+    }
+    rows.sort_by { a,b => b.score.cmp(a.score) }
+    rows
+}

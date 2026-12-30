@@ -1,0 +1,133 @@
+namespace tilewood
+
+// Internal portable cache v1. Never trust paths from an imported tree for shell operations.
+fn pack_tree(t: Tree) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str("TW01")
+    b.push_u64_le(t.captured)
+    b.push_u64_le(t.skipped)
+    b.push_u64_le(t.capacity)
+    b.push_u64_le(t.dirs.len())
+    for d in t.dirs {
+        b.push_u64_le(d.parent)
+        b.push_u32_le(d.path.len().to_u32())
+        b.push_str(d.path)
+        b.push_u64_le(d.items.len())
+        for e in d.items {
+            b.push_u64_le(e.child)
+            b.push_u64_le(e.size)
+            b.push_u64_le(e.created)
+            b.push_u64_le(e.modified)
+            b.push_u64_le(e.accessed)
+            b.push_u32_le(e.attrs)
+            b.push_u32_le(if e.space { 0 } else { e.name.len().to_u32() })
+            if !e.space { b.push_str(e.name) }
+        }
+    }
+    let sum = std.hash.xxh64(b.view_of(),0)
+    b.push_u64_le(sum)
+    b
+}
+
+fn unpack(b: [u8]) -> Option<Tree> {
+    if b.len < 64 || std.bytes.load_u32_le(b,0) != 0x31305754 { return .None }
+    let end = b.len-8
+    if std.hash.xxh64(b[0..end],0) != std.bytes.load_u64_le(b,end) { return .None }
+    let t = Tree { captured:std.bytes.load_u64_le(b,4), skipped:std.bytes.load_u64_le(b,12),
+                   capacity:std.bytes.load_u64_le(b,20), offline:true }
+    let count = std.bytes.load_u64_le(b,28)
+    if count == 0 || count > end/20 { return .None }
+    let parents = Vec.filled<u64>(count,std.u64.MAX)
+    parents[0] = 0
+    let p = 36u64
+    let total = 0u64
+    for i in 0..count {
+        if p+20 > end { return .None }
+        let parent = std.bytes.load_u64_le(b,p)
+        let len = std.bytes.load_u32_le(b,p+8).to_u64()
+        p += 12
+        if parent > i || parents[i] != parent || len == 0 || p+len+8 > end { return .None }
+        let path = std.text.from_utf8_slice(b[p..p+len]) ?? ""
+        if path.is_empty() { return .None }
+        p += len
+        let num = std.bytes.load_u64_le(b,p)
+        p += 8
+        let items = Vec.new<Entry>()
+        for _ in 0..num {
+            if p+48 > end { return .None }
+            let child = std.bytes.load_u64_le(b,p)
+            if child > 0 {
+                if child <= i || child >= count || parents[child] != std.u64.MAX { return .None }
+                parents[child] = i
+            }
+            let size = std.bytes.load_u64_le(b,p+8)
+            if size > std.u64.MAX-total { return .None }
+            total += size
+            let n = std.bytes.load_u32_le(b,p+44).to_u64()
+            if p+48+n > end { return .None }
+            let name = if n == 0 { "Свободно" } else { std.text.from_utf8_slice(b[p+48..p+48+n]) ?? "" }
+            if name.is_empty() || (n == 0 && child != 0) { return .None }
+            let category = kind_of(name)
+            items.push(Entry { name, child, size, category, space:n==0, attrs:std.bytes.load_u32_le(b,p+40),
+                created:std.bytes.load_u64_le(b,p+16), modified:std.bytes.load_u64_le(b,p+24),
+                accessed:std.bytes.load_u64_le(b,p+32) })
+            p += 48+n
+        }
+        t.dirs.push(Folder { path,parent,items })
+    }
+    if p != end { return .None }
+    .Some(move t)
+}
+
+fn cached(a: App, age: u64) -> Option<Tree> needs { std.sys.Fs } {
+    let n = a.opts.keep
+    if a.data.is_empty() || age >= n { return .None }
+    let slot = (a.opts.cursor%n+n-1-age)%n
+    let b = std.sys.Fs.read_regular_bounded(join(a.data,"history-$slot.tw"),536870912) ?? std.bytes.Bytes.new()
+    unpack(b.view_of())
+}
+
+fn persist(mut a: App) needs { std.sys.Fs, Win } {
+    if a.data.is_empty() { return }
+    let made = try std.sys.Fs.create_dir(a.data)
+    if made.is_err() && (try std.sys.Fs.lstat(a.data)).is_err() {
+        info("Папка Tilewood.data недоступна. Настройки не сохранены.")
+        return
+    }
+    let keep = a.opts.keep
+    if keep > 0 && !a.tree.offline && !a.tree.dirs.is_empty() {
+        let slot = a.opts.cursor%keep
+        let b = pack_tree(a.tree)
+        if b.len() <= 536870912 {
+            let r = try std.sys.Fs.write_atomic(join(a.data,"history-$slot.tw"),b.view_of())
+            if r.is_ok() { a.opts.cursor = (slot+1)%keep }
+            else { info("Не удалось записать историю в Tilewood.data.") }
+        } else { info("История ограничена 512 МиБ на снимок.") }
+    }
+    a.opts.mask = 0
+    a.opts.extension = ""
+    let r = try std.sys.Fs.write_atomic(join(a.data,"settings.json"),std.json.encode(a.opts))
+    if r.is_err() { info("Нет доступа к Tilewood.data. Настройки не сохранены.") }
+}
+
+@derive(std.Json)
+struct Record { path: str, bytes: u64, modified_filetime: u64 }
+
+fn export_files(t: Tree, root: u64, json: bool) -> str {
+    let text = if json { "[" } else { "path,bytes,modified_filetime\r\n" }
+    for i in branch(t,root) {
+        for e in t.dirs[i].items {
+            if !e.counted || e.child != 0 || e.space { continue }
+            let path = join(t.dirs[i].path,e.name)
+            if json {
+                if text.len() > 1 { text.push(",") }
+                text.push(std.json.encode(Record { path,bytes:e.visible,modified_filetime:e.modified }))
+            } else {
+                let safe = if path.starts_with("=") || path.starts_with("+") || path.starts_with("-") || path.starts_with("@") || path.byte(0) <= 32 { "'" } else { "" }
+                text.push("\"$safe${path.replace("\"","\"\"")}\",${e.visible},${e.modified}\r\n")
+            }
+        }
+    }
+    if json { text.push("]") }
+    text
+}

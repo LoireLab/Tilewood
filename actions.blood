@@ -1,0 +1,220 @@
+namespace tilewood
+
+fn switch_tab(mut a: App, index:u64, close:bool) needs { Win } {
+    let count = a.tabs.len()+1
+    if !close && (index==a.tab || index>count || (index==count && count>=32)) { return }
+    remember(mut a)
+    if !close {
+        let page = Page { tree:std.mem.replace(mut a.tree,Tree {}), current:a.current, elapsed:a.elapsed,
+            past:std.mem.replace(mut a.past,[]), future:std.mem.replace(mut a.future,[]) }
+        let added = try a.tabs.insert(a.tab,move page)
+        if added.is_err() { return }
+    }
+    disconnect(mut a)
+    a.opts.extension = ""
+    a.opts.mask = 0
+    a.query = ""
+    Win.clear()
+    let dest = if close { std.num.min(a.tab,a.tabs.len()-std.num.min(1,a.tabs.len())) } else { index }
+    a.tab = dest
+    let page = a.tabs.remove(dest) ?? Page {}
+    a.tree = move page.tree
+    a.current = page.current
+    a.elapsed = page.elapsed
+    a.past = move page.past
+    a.future = move page.future
+    apply(mut a.tree,"",a.opts)
+}
+
+fn favorites(mut a:App) needs { Win, IO, Disk, Progress, std.tasks.Tasks, std.sys.Fs } {
+    let empty = a.tree.dirs.is_empty() || a.tree.offline
+    let path = if empty { "" } else { a.tree.dirs[a.current].path.clone() }
+    let fav = a.opts.favorites.contains(path)
+    let title = if empty { "!Добавить в избранное" } else if fav { "Удалить из избранного" } else { "Добавить в избранное" }
+    let menu = "$title\n-"
+    for p in a.opts.favorites { menu.push("\n  ${p.replace("&","&&")}") }
+    let id = Win.menu(wide(menu),170,92)
+    if id==1 && !empty {
+        if fav {
+            for i in 0..a.opts.favorites.len() {
+                if a.opts.favorites[i]==path { let _ = a.opts.favorites.remove(i) ?? ""
+                    break
+                }
+            }
+        } else if a.opts.favorites.len()<20 { a.opts.favorites.push(move path) }
+        else { info("В избранном уже 20 папок.") }
+    }
+    if id>=2 && (id-2).to_u64()<a.opts.favorites.len() {
+        let target = a.opts.favorites[(id-2).to_u64()].clone()
+        load(mut a,target,false)
+    }
+}
+
+fn sibling(mut a:App,id:u64) needs { Win } {
+    let ids = Vec.new<u64>()
+    let menu = ""
+    for e in a.tree.dirs[id].items {
+        if e.child>0 {
+            ids.push(e.child)
+            menu.push("${check(e.child==a.current)}  ${e.name.replace("&","&&")}\n")
+        }
+    }
+    if ids.is_empty() { return }
+    let choice = Win.menu(wide(menu),-1,-1)
+    if choice>0 && choice.to_u64()<=ids.len() { visit(mut a,ids[choice.to_u64()-1]) }
+}
+
+fn settings(mut a:App) needs { Win } {
+    let spec = "Оформление|Как в Windows|Тёмное|Светлое\t${a.opts.theme}\nИстория рядом с EXE|Выключена|1 снимок|2 снимка|3 снимка|4 снимка|5 снимков|6 снимков|7 снимков|8 снимков|9 снимков|10 снимков\t${a.opts.keep}\nОбновлять при изменениях|Нет|Да\t${flag(a.live>0)}\nБез изменений на карте|Скрыть|Показать\t${flag(a.opts.unchanged)}"
+    if ask("Оформление и история путей",spec,0) is .Some(s) {
+        let fields = s.split("\n")
+        if fields.len()!=4 { return }
+        let theme = number(fields[0])
+        let keep = number(fields[1])
+        if theme<=2 && keep<=10 { a.opts.theme=theme
+            a.opts.keep=keep
+        }
+        a.opts.unchanged=fields[3]=="1"
+        let live = fields[2]=="1"
+        if live && (a.tree.offline || a.tree.dirs.is_empty()) { info("Откройте папку для наблюдения.")
+            return
+        }
+        let path = if live { a.tree.dirs[0].path.clone() } else { "" }
+        a.live = Win.watch(wide(path))
+        if a.live<0 { info("Не удалось включить наблюдение.") }
+        if a.live==2 { a.message = "Наблюдение включено, контроль журнала USN активен." }
+    }
+}
+
+fn compare(mut a:App) needs { Win,std.sys.Fs } {
+    let menu = "Открыть XML…\nОткрыть TRE…"
+    for i in 0..a.opts.keep { menu.push("\nИстория   ·   ${i+1} с конца") }
+    let id = Win.menu(wide(menu),203,130)
+    if id==0 { return }
+    let old = if id>=3 { cached(a,(id-3).to_u64()) } else {
+        let path = choose(if id==1 { "xml" } else { "tre" },false)
+        if path.is_empty() { return }
+        parse_tree(read_data(path,536870912))
+    }
+    let .Some(tree) = move old else { info("Нет доступного снимка.")
+        return
+    }
+    let before = move tree
+    let root = locate(before,a.tree.dirs[a.current].path)
+    if before.dirs[root].path!=a.tree.dirs[a.current].path {
+        info("Укажите снимок той же папки.")
+        return
+    }
+    reset_view(mut a)
+    a.tree.metric=0
+    apply(mut a.tree,a.query,a.opts)
+    apply(mut before,a.query,a.opts)
+    a.list = changes(before,a.tree,a.current,a.opts.unchanged)
+    a.mode=2
+    let folder = Folder { path:"Изменения" }
+    let changed = 0u64
+    let plus = 0u64
+    let minus = 0u64
+    for r in a.list {
+
+        if r.score>std.u64.MAX-folder.bytes { info("Сумма изменений слишком велика.")
+            reset_view(mut a)
+            return
+        }
+        if r.color!=0x8591ab {
+            changed+=1
+            if r.color==0x53d5a4 { minus+=r.score } else { plus+=r.score }
+        }
+        folder.items.push(Entry { name:"",size:r.score,visible:r.score,attrs:r.color })
+        folder.bytes+=r.score
+    }
+    a.summary = "Изменено  $changed    ·    Рост +${human(plus)}    ·    Убыль −${human(minus)}    ·    Логический размер"
+    a.diff = Tree { diff:true,dirs:[folder] }
+}
+
+fn inspect_copies(mut a:App) needs { IO, Win, Progress, std.tasks.Tasks } {
+    if a.tree.offline { info("Для проверки откройте папку на диске.")
+        return
+    }
+    Win.busy(1)
+    defer Win.busy(0)
+    Win.hover(0,0,0,0,wide("Сравниваю содержимое файлов    ·    Esc для отмены"))
+    let root = a.current
+    let result = scope {
+        let task = fork { copies(a.tree,root) }
+        while !task.is_finished() { Win.pump() }
+        task.join_ok()
+    }
+    if result.stopped { a.message = "Проверка отменена"
+        return
+    }
+    reset_view(mut a)
+    a.mode=3
+    a.summary = "Групп  ${result.sets}    ·    Оценка лишнего места  ${human(result.bytes)}    ·    Пропущено  ${result.skipped}"
+    a.list = move result.rows
+}
+
+fn metric(mut a:App) needs { Win, IO, Progress } {
+    let id = Win.menu(wide("Логический размер\nВыделено на диске\nНа диске без повторных жёстких ссылок"),412,130)
+    if id==0 { return }
+    if id>1 && a.tree.offline { info("Для измерения откройте папку на диске.")
+        return
+    }
+    if id>1 && a.tree.metric==0 {
+        Win.busy(1)
+        Win.hover(0,0,0,0,wide("Измеряю выделенное место    ·    Esc для отмены"))
+        let done = measure(mut a.tree)
+        Win.busy(0)
+        if !done { a.message = "Измерение отменено"
+            return
+        }
+    }
+    reset_view(mut a)
+    a.tree.metric=(id-1).to_u64()
+    apply(mut a.tree,a.query,a.opts)
+}
+
+fn refresh(mut a: App, local:bool) needs { Win, Disk, Progress, IO, std.tasks.Tasks, std.sys.Fs } {
+    if a.tree.offline { info("Откройте исходную папку для обновления.")
+        return
+    }
+    let base = a.tree.dirs[0].path.clone()
+    let old = a.tree.dirs[a.current].path.clone()
+    let watching = a.live>0
+    if local {
+        let buf = Vec.filled<u16>(32768,0)
+        let n = Win.change(mut buf)
+        let path = if n>0 { join(base,decoded(buf,n)) } else { base.clone() }
+        let d = locate(a.tree,path)
+        if n>=0 && a.tree.dirs[d].path==path {
+            let batch = read_dir(path)
+            let ids = Map.new<str,u64>()
+            for e in a.tree.dirs[d].items { if e.child>0 { ids.insert(e.name.clone(),e.child) } }
+            let valid = !batch.failed && batch.skipped==0
+            for e in mut batch.items {
+                if (e.attrs&16)!=0 {
+                    e.child = ids.remove(e.name) ?? 0
+                    if e.child==0 { valid=false }
+                }
+            }
+            if valid && ids.len()==0 {
+                a.tree.dirs[d].items = move batch.items
+                let free = 0u64
+                a.tree.capacity = Win.capacity(wide(base),mut free)
+                if base.len()==3 && base.byte(1)==58 {
+                    for e in mut a.tree.dirs[0].items { if e.space { e.size=free } }
+                    if d==0 { a.tree.dirs[0].items.push(Entry {name:"Свободно",size:free,space:true}) }
+                }
+                a.tree.metric=0
+                a.tree.captured=IO.now()
+                reset_view(mut a)
+                apply(mut a.tree,a.query,a.opts)
+                a.message="Обновлена папка   ·   $path"
+                return
+            }
+        }
+    }
+    load(mut a,base,false)
+    if a.message.is_empty() { a.current=locate(a.tree,old) }
+    if watching && a.live<=0 { a.live=Win.watch(wide(base)) }
+}

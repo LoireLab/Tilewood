@@ -141,6 +141,7 @@ fn parse_tree(text: str) -> Option<Tree> needs { Win } {
         } else {
             if e.size > std.u64.MAX - total { return .None }
             total += e.size
+            e.category = kind_of(e.name)
         }
         if !top { tree.dirs[parent].items.push(move e) }
     }

@@ -1,5 +1,5 @@
 # PowerShell 7. Build both versions outside the working tree.
-param([Parameter(Mandatory)][string]$Path, [ValidateRange(1,50)][int]$Runs=6)
+param([Parameter(Mandatory)][string]$Path, [ValidateSet('v0.1.0','v0.2.0')][string]$Baseline='v0.2.0', [ValidateRange(1,50)][int]$Runs=6)
 $ErrorActionPreference='Stop'
 $target = (Resolve-Path -LiteralPath $Path).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) ("tilewood-bench-" + [guid]::NewGuid().ToString("N"))
@@ -31,15 +31,15 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
     }
 }
 "@
-git -C $PSScriptRoot archive --format=zip -o "$work/base.zip" v0.1.0
-if ($LASTEXITCODE) { throw "Missing baseline tag v0.1.0" }
+git -C $PSScriptRoot archive --format=zip -o "$work/base.zip" $Baseline
+if ($LASTEXITCODE) { throw "Missing baseline tag $Baseline" }
 Expand-Archive "$work/base.zip" "$work/base"
 $null = New-Item -ItemType Directory "$work/current"
 Copy-Item "$PSScriptRoot/*.blood","$PSScriptRoot/*.c","$PSScriptRoot/*.h" "$work/current"
 foreach ($name in 'base','current') {
     Push-Location "$work/$name"
     try {
-        $src = if ($name -eq 'base') {
+        $src = if ($name -eq 'base' -and $Baseline -eq 'v0.1.0') {
             $driver.Replace('SERVICES','Disk').Replace('COMPUTE','filter(mut tree, "", 0)').Replace('DRAW','render(tree, 0, 814, 499)')
         } else {
             $driver.Replace('SERVICES','Disk, Progress, std.tasks.PoolTasks').Replace('COMPUTE','apply(mut tree, "", Options {})').Replace('DRAW','render(tree, 0, 814, 499, Options {})')

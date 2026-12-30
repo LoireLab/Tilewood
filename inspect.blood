@@ -1,0 +1,134 @@
+namespace tilewood
+
+shareable extern service IO {
+    fn now() -> u64 = "tw_now"
+    fn meta(@ptr path: [u16], size: u64, modified: u64, mut out: [u64]) -> i32 = "tw_meta"
+    fn sample(@ptr path: [u16], size: u64, modified: u64, mut out: u64) -> i32 = "tw_sample"
+    fn equal(@ptr a: [u16], @ptr b: [u16], size: u64, ma: u64, mb: u64) -> i32 = "tw_equal"
+}
+
+@derive(Copy, Eq, Hash)
+struct FileId { volume: u64, high: u64, low: u64 }
+
+fn identity(v: Vec<u64>) -> FileId { FileId { volume: v[1], high: v[2], low: v[3] } }
+
+fn disk_path(s: str) -> Vec<u16> {
+    if s.starts_with("\\\\?\\") { return wide(s) }
+    if s.starts_with("\\\\") { return wide("\\\\?\\UNC\\${s[2..s.len()]}") }
+    if s.len() >= 3 && s.byte(1) == 58 && s.byte(2) == 92 { return wide("\\\\?\\$s") }
+    wide(s)
+}
+
+fn measure(mut t: Tree) -> bool needs { IO, Progress } {
+    if t.offline { return false }
+    let seen = Set.new<FileId>()
+    let v = Vec.filled<u64>(5,0)
+    let count = 0u64
+    let unknown = 0u64
+    for d in mut t.dirs {
+        for e in mut d.items {
+            if e.child != 0 || e.space { continue }
+            if count % 256 == 0 && Progress.progress(count,0) != 0 { return false }
+            count += 1
+            e.allocated = 0
+            e.alias = false
+            if IO.meta(disk_path(join(d.path,e.name)),e.size,e.modified,mut v) == 0 {
+                unknown += 1
+                continue
+            }
+            e.allocated = v[0]
+            if v[4] > 1 { e.alias = !seen.insert(identity(v)) }
+        }
+    }
+    t.unknown = unknown
+    true
+}
+
+@derive(Copy)
+struct Candidate {
+    dir: u64, k: u64, size: u64, modified: u64
+    group: u64 = 0
+    allocated: u64 = 0
+    links: u64 = 0
+}
+
+struct Copies {
+    rows: Vec<Row> = []
+    bytes: u64 = 0
+    skipped: u64 = 0
+    sets: u64 = 0
+    stopped: bool = false
+}
+
+fn full(t: Tree, e: Candidate) -> str {
+    join(t.dirs[e.dir].path,t.dirs[e.dir].items[e.k].name)
+}
+
+fn copies(t: Tree, root: u64) -> Copies needs { IO, Progress } {
+    let result = Copies {}
+    if t.offline { return result }
+    let list = Vec.new<Candidate>()
+    for i in branch(t,root) {
+        for j in 0..t.dirs[i].items.len() {
+            let e = t.dirs[i].items[j].size
+            if e > 0 && t.dirs[i].items[j].counted {
+                list.push(Candidate { dir:i, k:j, size:e, modified:t.dirs[i].items[j].modified })
+            }
+        }
+    }
+    list.sort_by { a,b => b.size.cmp(a.size) }
+    let from = 0u64
+    let v = Vec.filled<u64>(5,0)
+    while from < list.len() {
+        let end = from + 1
+        while end < list.len() && list[end].size == list[from].size { end += 1 }
+        if end == from + 1 { from = end
+            continue
+        }
+        let seen = Set.new<FileId>()
+        let buckets = Map.new<u64,Vec<u64>>()
+        for j in from..end {
+            if Progress.progress(j,result.bytes) != 0 { return Copies { stopped:true } }
+            let item = list[j]
+            let path = disk_path(full(t,item))
+            if IO.meta(path,item.size,item.modified,mut v) == 0 { result.skipped += 1
+                continue
+            }
+            if !seen.insert(identity(v)) { continue }
+            list[j].allocated = v[0]
+            list[j].links = v[4]
+            let sample = 0u64
+            if IO.sample(path,item.size,item.modified,mut sample) == 0 { result.skipped += 1
+                continue
+            }
+            let indices = buckets.remove(sample) ?? Vec.new<u64>()
+            for first in indices {
+                let other = list[first]
+                let ok = IO.equal(disk_path(full(t,other)),path,item.size,other.modified,item.modified)
+                if ok < 0 { result.skipped += 1
+                    continue
+                }
+                if ok == 0 { continue }
+                if other.group == 0 {
+                    result.sets += 1
+                    list[first].group = result.sets
+                }
+                list[j].group = list[first].group
+                if list[j].links == 1 { result.bytes += list[j].allocated }
+                break
+            }
+            if list[j].group == 0 { indices.push(j) }
+            buckets.insert(sample,move indices)
+        }
+        for j in from..end {
+            let e = list[j]
+            if e.group > 0 {
+                result.rows.push(Row { dir:e.dir, index:e.k, score:e.group, detail:"№${e.group}   ${human(e.size)}" })
+            }
+        }
+        from = end
+    }
+    if Progress.progress(list.len(),result.bytes)!=0 { return Copies { stopped:true } }
+    result.rows.sort_by { a,b => a.score.cmp(b.score) }
+    result
+}

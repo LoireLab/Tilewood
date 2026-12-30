@@ -18,6 +18,16 @@ struct Rules {
 
 @derive(std.Json)
 struct Options {
+    window_w: i32 = 0
+    window_h: i32 = 0
+    theme: u64 = 0
+    favorites: Vec<str> = []
+    unchanged: bool = true
+    cursor: u64 = 0
+    panel: u64 = 316
+    keep: u64 = 0
+    mask: u64 = 0
+    extension: str = ""
     mode: u64 = 0
     horizontal: bool = false
     height: u64 = 86
@@ -50,7 +60,7 @@ fn valid_rules(r: Rules) -> bool {
 }
 
 fn valid_options(o: Options) -> bool {
-    o.mode <= 2 && o.depth >= 1 && o.depth <= 128 && o.sort <= 4 && o.height <= 400 &&
+    o.panel <= 1200 && o.theme <= 2 && o.keep <= 10 && o.favorites.len() <= 20 && o.mode <= 2 && o.depth >= 1 && o.depth <= 128 && o.sort <= 4 && o.height <= 400 &&
     o.scale <= 100 && o.selection <= 2 && o.history.len() <= 12 && valid_rules(o.rules)
 }
 
@@ -191,15 +201,23 @@ fn apply(mut tree: Tree, query: str, o: Options) {
             let id = tree.dirs[i].items[k].child
             let size = tree.dirs[i].items[k].size
             let visible = 0u64
+            tree.dirs[i].items[k].counted = false
             if tree.dirs[i].items[k].space {
-                if o.free && needle.is_empty() && !o.rules.enabled { visible = size }
+                if o.free && o.mask == 0 && o.extension.is_empty() && needle.is_empty() && !o.rules.enabled { visible = size }
             } else if o.hidden || (tree.dirs[i].items[k].attrs & 2) == 0 {
                 if id != 0 {
                     visible = tree.dirs[id].bytes
                     files += tree.dirs[id].files
                     if visible > 0 { dirs += tree.dirs[id].folders + 1 }
-                } else if accept(tree.dirs[i].items[k], o.rules, include, exclude, needle) {
-                    visible = size
+                } else if (o.mask == 0 || (o.mask & (1u64 << tree.dirs[i].items[k].category.to_u64())) != 0) &&
+                    (o.extension.is_empty() || extension(tree.dirs[i].items[k].name) == o.extension) &&
+                    accept(tree.dirs[i].items[k], o.rules, include, exclude, needle) {
+                    if tree.metric == 0 {
+                        visible = size
+                    } else if tree.metric == 1 || !tree.dirs[i].items[k].alias {
+                        visible = tree.dirs[i].items[k].allocated
+                    }
+                    tree.dirs[i].items[k].counted = true
                     files += 1
                 }
             }

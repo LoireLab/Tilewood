@@ -121,7 +121,7 @@ fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface
                 let inner = Rect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }
                 layout(mut chart, tree, child, inner, s, depth + 1, o)
             } else {
-                let color = shade(tree.dirs[dir].items[j], o, chart.colors)
+                let color = if tree.diff { tree.dirs[dir].items[j].attrs } else { shade(tree.dirs[dir].items[j], o, chart.colors) }
                 paint(mut chart, r, s, color)
                 chart.tiles.push(Tile { rect: r, dir, index: j })
             }
