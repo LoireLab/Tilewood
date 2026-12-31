@@ -32,9 +32,9 @@
 | Windows 11 ARM64 | Тот же x64 EXE через [эмуляцию Windows](https://learn.microsoft.com/windows/arm/apps-on-arm-x86-emulation). Отдельной нативной ARM64-сборки для Windows нет. |
 | Windows Server | Нужен [Desktop Experience](https://learn.microsoft.com/en-us/windows-server/get-started/install-options-server-core-desktop-experience). Server Core не поддерживается. |
 | Linux x86_64 или ARM64 | Распакуйте соответствующий tar.gz в отдельную папку и запустите `./Tilewood`. Требуются графическая сессия, glibc 2.34 или новее и системный GTK 3. База локальной сборки — Debian 12. |
-| macOS на Apple Silicon | Экспериментальный порт на AppKit, целевая среда сборки macOS 15. У локальной подписи нет Developer ID и нотариального заверения. Для Intel Mac готовой сборки нет. |
+| macOS на Apple Silicon | Экспериментальный порт на AppKit, целевая среда сборки macOS 15. У локальной подписи нет Developer ID и нотариального заверения. В выпуске 1.3.8 готового архива для macOS нет. |
 
-Выпуски Home, Pro, Education, Enterprise, LTSC и N отдельно не сертифицированы. Важны архитектура, версии системных библиотек, наличие графической оболочки и правила запуска программ. Windows x86, Windows 10 ARM и [S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/windows-10-and-windows-11-in-s-mode-faq) для этого EXE не подходят.
+[Автоматические проверки версии 1.3.8](https://github.com/LoireLab/Tilewood/actions/runs/52971710782) прошли на Windows Server 2022 и 2025, а также на Windows 11 Enterprise для ARM с эмуляцией x64. Проверяли запуск, сканирование, построение карты, подсчёт занятого места и поиск дубликатов. Windows 11 на компьютере с процессором x64 отдельно не проверяли. Важны архитектура, версии системных библиотек, наличие графической оболочки и правила запуска программ. Windows x86, Windows 10 ARM и [S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/windows-10-and-windows-11-in-s-mode-faq) для этого EXE не подходят.
 
 ### Различия портов
 

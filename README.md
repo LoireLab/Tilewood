@@ -38,9 +38,9 @@ Extract the [release archive](https://github.com/LoireLab/Tilewood/releases/late
 | --- | --- | --- |
 | Windows x64 | `Tilewood.exe` | v1.3.8 on Windows 10 Pro 22H2, build 19045. The executable is unsigned. |
 | Linux x86_64 | `./Tilewood` | v1.3.8 on Debian 12 in Docker |
-| Linux ARM64 | `./Tilewood` | v1.3.2 on Debian 12 under emulation |
+| Linux ARM64 | `./Tilewood` | v1.3.8 on Debian 12 under emulation |
 
-**Windows.** Windows 11 x64 is a target, but hasn't been tested here. Windows 11 on Arm would use [x64 emulation](https://learn.microsoft.com/windows/arm/apps-on-arm-x86-emulation). Server would require Desktop Experience. Individual editions and older Windows 10 builds are unverified. This binary doesn't support 32-bit Windows, Windows 10 on Arm, S mode or Server Core.
+**Windows.** [Desktop checks for 1.3.8](https://github.com/LoireLab/Tilewood/actions/runs/52971710782) passed on Windows Server 2022 and 2025 and on Windows 11 Enterprise on Arm with [x64 emulation](https://learn.microsoft.com/windows/arm/apps-on-arm-x86-emulation). These checks cover startup, scanning, treemaps, allocation and duplicates. Windows 11 on x64 hardware and older Windows 10 builds remain unverified. Server requires Desktop Experience. This binary doesn't support 32-bit Windows, Windows 10 on Arm, S mode or Server Core.
 
 **Linux.** Requires a graphical session, GTK 3 and glibc 2.34 or later. The scanner skips symbolic links, special files, non-UTF-8 names and other devices. Scan each volume separately. GTK watches only the selected directory. Press **F5** after changes in subfolders. Moving files to the trash is disabled.
 
