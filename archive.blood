@@ -3,13 +3,13 @@ namespace tilewood
 // Internal portable cache v1. Never trust paths from an imported tree for shell operations.
 fn pack_tree(t: Tree) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.new()
-    b.push_str("TW01")
+    b.push_str(if t.cancelled { "TW02" } else { "TW01" })
     b.push_u64_le(t.captured)
     b.push_u64_le(t.skipped)
     b.push_u64_le(t.capacity)
     b.push_u64_le(t.dirs.len())
     for d in t.dirs {
-        b.push_u64_le(d.parent)
+        b.push_u64_le(if t.cancelled && d.complete { d.parent | (1u64<<63) } else { d.parent })
         b.push_u32_le(d.path.len().to_u32())
         b.push_str(d.path)
         b.push_u64_le(d.items.len())
@@ -30,11 +30,13 @@ fn pack_tree(t: Tree) -> std.bytes.Bytes {
 }
 
 fn unpack(b: [u8]) -> Option<Tree> {
-    if b.len < 64 || std.bytes.load_u32_le(b,0) != 0x31305754 { return .None }
+    if b.len < 64 { return .None }
+    let paused=std.bytes.load_u32_le(b,0)==0x32305754
+    if !paused && std.bytes.load_u32_le(b,0) != 0x31305754 { return .None }
     let end = b.len-8
     if std.hash.xxh64(b[0..end],0) != std.bytes.load_u64_le(b,end) { return .None }
     let t = Tree { captured:std.bytes.load_u64_le(b,4), skipped:std.bytes.load_u64_le(b,12),
-                   capacity:std.bytes.load_u64_le(b,20), offline:true }
+                   capacity:std.bytes.load_u64_le(b,20), offline:true,cancelled:paused }
     let count = std.bytes.load_u64_le(b,28)
     if count == 0 || count > end/20 { return .None }
     let parents = Vec.filled<u64>(count,std.u64.MAX)
@@ -44,6 +46,8 @@ fn unpack(b: [u8]) -> Option<Tree> {
     for i in 0..count {
         if p+20 > end { return .None }
         let parent = std.bytes.load_u64_le(b,p)
+        let complete=parent>>63==1
+        if paused { parent=parent & ((1u64<<63)-1) }
         let len = std.bytes.load_u32_le(b,p+8).to_u64()
         p += 12
         if parent > i || parents[i] != parent || len == 0 || p+len+8 > end { return .None }
@@ -73,7 +77,8 @@ fn unpack(b: [u8]) -> Option<Tree> {
                 accessed:std.bytes.load_u64_le(b,p+32) })
             p += 48+n
         }
-        t.dirs.push(Folder { path,parent,items })
+        if paused && !complete && num!=0 { return .None }
+        t.dirs.push(Folder { path,parent,items,complete })
     }
     if p != end { return .None }
     .Some(move t)
@@ -84,7 +89,9 @@ fn cached(a: App, age: u64) -> Option<Tree> needs { std.sys.Fs } {
     if a.data.is_empty() || age >= n { return .None }
     let slot = (a.opts.cursor%n+n-1-age)%n
     let b = std.sys.Fs.read_regular_bounded(join(a.data,"history-$slot.tw"),536870912) ?? std.bytes.Bytes.new()
-    unpack(b.view_of())
+    let .Some(t)=unpack(b.view_of()) else { return .None }
+    if t.cancelled { return .None }
+    .Some(move t)
 }
 
 fn persist(mut a: App) needs { std.sys.Fs, Win } {
@@ -94,6 +101,15 @@ fn persist(mut a: App) needs { std.sys.Fs, Win } {
     if made.is_err() && (try std.sys.Fs.lstat(a.data)).is_err() {
         info(tr(ru, "Could not create Tilewood.data. Settings were not saved.", "Папка Tilewood.data недоступна. Настройки не сохранены."))
         return
+    }
+    let file=join(a.data,"paused.tw")
+    if a.opts.checkpoint && a.paused.cancelled {
+        let b=pack_tree(a.paused)
+        if b.len()>536870912 || (try std.sys.Fs.write_atomic(file,b.view_of())).is_err() {
+            info(tr(ru,"Could not save paused scan (512 MiB limit).","Не удалось сохранить паузу (лимит 512 МиБ)."))
+        }
+    } else if a.saved_pause {
+        if (try std.sys.Fs.remove(file)).is_err() { info(tr(ru,"Could not remove paused scan.","Не удалось удалить сохранённую паузу.")) }
     }
     let keep = a.opts.keep
     if keep > 0 && !a.tree.offline && !a.tree.dirs.is_empty() {
@@ -131,4 +147,48 @@ fn export_files(t: Tree, root: u64, json: bool) -> str {
     }
     if json { text.push("]") }
     text
+}
+
+// A checkpoint remains read-only, even after completing its pending work.
+// Validate directory relationships before issuing any reads below its root.
+fn valid_checkpoint(t:Tree,now:u64) -> bool {
+    if !t.cancelled || t.dirs.is_empty() || t.captured>now || now-t.captured>864000000000 { return false }
+    let root=t.dirs[0].path.clone()
+    if std.path.host_flavor() is .Windows {
+        if root.len()<3 || root.byte(1)!=58 || root.byte(2)!=92 || !std.text.is_ascii_alpha(root.byte(0)) { return false }
+    } else if !root.starts_with("/") { return false }
+    if root.contains("\n") || root.contains("\r") || root.contains("\t") || root.contains("\0") || std.path.normalize(root)!=root { return false }
+    let pending=false
+    for d in t.dirs {
+        if !d.complete { pending=true }
+        for e in d.items {
+            if e.name.is_empty() || e.name=="." || e.name==".." || e.name.contains("/") || e.name.contains("\0") { return false }
+            if std.path.host_flavor() is .Windows && (e.name.contains("\\") || e.name.contains(":")) { return false }
+            if e.child>0 && join(d.path,e.name)!=t.dirs[e.child].path { return false }
+        }
+    }
+    pending
+}
+
+fn restore_pause(mut a:App) needs { std.sys.Fs, IO, Win, Progress, std.tasks.Tasks } {
+    if a.data.is_empty() || !a.opts.checkpoint { return }
+    let path=join(a.data,"paused.tw")
+    if (try std.sys.Fs.lstat(path)).is_err() { return }
+    if a.width==0 { draw(mut a,false) }
+    Win.busy(4)
+    defer Win.busy(0)
+    Win.hover(0,0,0,0,wide(tr(a.ru,"Reading paused scan","Чтение сохранённой паузы")))
+    let saved=scope {
+        let task=fork {
+            let b=std.sys.Fs.read_regular_bounded_nofollow(path,536870912) ?? std.bytes.Bytes.new()
+            let value=unpack(b.view_of())
+            Progress.wake()
+            value
+        }
+        while !task.is_finished() { Progress.pump() }
+        task.join_ok()
+    }
+    let .Some(t)=move saved else { return }
+    a.saved_pause=t.cancelled
+    if valid_checkpoint(t,IO.now()) { a.paused=move t }
 }

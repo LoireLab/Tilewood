@@ -2,12 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleIconFile</key><string>Tilewood.icns</string>
   <key>CFBundleName</key><string>Tilewood</string>
   <key>CFBundleExecutable</key><string>Tilewood</string>
   <key>CFBundleIdentifier</key><string>io.github.LoireLab.Tilewood</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.2.1</string>
-  <key>CFBundleVersion</key><string>110</string>
+  <key>CFBundleShortVersionString</key><string>1.3.8</string>
+  <key>CFBundleVersion</key><string>138</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>

@@ -10,6 +10,10 @@ static NSSearchField *search;
 static NSBitmapImageRep *back;
 static NSGraphicsContext *context;
 static int menuAnswer, russian;
+int tw_fullscreen(int on){
+    if(!!(window.styleMask&NSWindowStyleMaskFullScreen)!=on)[window toggleFullScreen:nil];
+    return on;
+}
 static NSString *string16(const U *s){
     size_t n=0;while(s[n])n++;
     return [[NSString alloc] initWithCharacters:s length:n] ?: @"";
@@ -24,6 +28,18 @@ static int copyString(NSString *s,U *out,size_t cap){
 static int output(const char *s,U *out,size_t cap){
     @autoreleasepool {return copyString([NSString stringWithUTF8String:s],out,cap);}
 }
+int tw_drives(U *out,size_t cap){
+    @autoreleasepool {
+        size_t n=add_mount(out,cap,0,"/");
+        NSArray *volumes=[[NSFileManager defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys:nil
+            options:NSVolumeEnumerationSkipHiddenVolumes];
+        for(NSURL *url in volumes){
+            NSString *path=url.path;
+            if(path && ![path isEqualToString:@"/"]) n=add_mount(out,cap,n,path.UTF8String);
+        }
+        return (int)n;
+    }
+}
 static void nextEvent(NSDate *limit){
     @autoreleasepool {
         NSEvent *e=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:limit inMode:NSDefaultRunLoopMode dequeue:YES];
@@ -34,17 +50,42 @@ static void nextEvent(NSDate *limit){
 static void step(void){nextEvent([NSDate distantPast]);}
 static void title(uint64_t files,uint64_t bytes){
     @autoreleasepool {
-        window.title=busy?[NSString stringWithFormat:(russian ? @"Tilewood     %llu файлов    %llu МиБ    Esc" : @"Tilewood     Files: %llu    %llu MiB    Esc"),files,bytes]:@"Tilewood";
+        window.title=busy==1?[NSString stringWithFormat:(russian ? @"Tilewood     %llu файлов    %llu МиБ    Esc" : @"Tilewood     Files: %llu    %llu MiB    Esc"),files,bytes]:@"Tilewood";
+        if(progress_total)window.title=[NSString stringWithFormat:@"Tilewood      %d%%      Esc",read_bar(1,0,processed,progress_total).percent];
         search.enabled=!busy;
+        [canvas setNeedsDisplayInRect:NSMakeRect(0,height-39,width,39)];
     }
 }
 static NSColor *color(unsigned rgb){
     return [NSColor colorWithSRGBRed:((rgb>>16)&255)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
 }
+void tw_scope(const U *s){
+    @autoreleasepool {search.placeholderString=string16(s);}
+}
+void tw_stroke(int x,int y,const int *p,size_t n,unsigned rgb){
+    @autoreleasepool {
+        NSBezierPath *line=[NSBezierPath bezierPath];
+        line.lineWidth=1.35;
+        BOOL move=YES;
+        for(size_t i=0;i+1<n;i+=2){
+            if(p[i]<0){move=YES;continue;}
+            NSPoint point=NSMakePoint(x+p[i],y+p[i+1]);
+            if(move)[line moveToPoint:point];else [line lineToPoint:point];
+            move=NO;
+        }
+        [color(surface(rgb)) setStroke];[line stroke];
+    }
+}
+static NSFont *label_font(int style){
+    int sizes[]={14,15,22,12};
+    return [NSFont systemFontOfSize:sizes[style&3] weight:(style&3)?NSFontWeightSemibold:NSFontWeightRegular];
+}
+int tw_measure(const U *s,int style){
+    @autoreleasepool {return (int)ceil([string16(s) sizeWithAttributes:@{NSFontAttributeName:label_font(style)}].width);}
+}
 static void label(int x,int y,int w,int h,NSString *s,unsigned rgb,int style){
     if(w<=0 || h<=0 || !s)return;
-    int sizes[]={14,15,22,12};
-    NSFont *font=[NSFont systemFontOfSize:sizes[style&3] weight:(style&3)?NSFontWeightSemibold:NSFontWeightRegular];
+    NSFont *font=label_font(style);
     NSMutableParagraphStyle *p=[[NSMutableParagraphStyle alloc]init];
     p.lineBreakMode=(style&16)?NSLineBreakByTruncatingMiddle:NSLineBreakByTruncatingTail;
     p.alignment=(style&8)?NSTextAlignmentCenter:(style&4)?NSTextAlignmentRight:NSTextAlignmentLeft;
@@ -68,10 +109,14 @@ static BOOL keyboard(NSEvent *e){
     ctrl=!!(e.modifierFlags&NSEventModifierFlagCommand);
     if(k==27){
         if(busy)cancelled=1;
+        else if(window.styleMask&NSWindowStyleMaskFullScreen)record_event(130);
         else record_event(8);
         return YES;
     }
-    if(busy)return NO;
+    if(busy){
+        if(k==NSDeleteCharacter || k==NSHomeFunctionKey)record_event(k==NSHomeFunctionKey?12:8);
+        return YES;
+    }
     if(ctrl && k=='f'){[window makeFirstResponder:search];return YES;}
     if(ctrl && k=='q'){record_event(0);return YES;}
     if(ctrl && (k=='['||k==']')){record_event(k=='['?101:102);return YES;}
@@ -93,6 +138,7 @@ static BOOL keyboard(NSEvent *e){
         case NSF3FunctionKey:action=16;break;
         case NSF4FunctionKey:action=17;break;
         case NSF5FunctionKey:action=10;break;
+        case NSF11FunctionKey:action=130;break;
     }
     if(action)record_event(action);
     return action!=0;
@@ -102,6 +148,7 @@ static BOOL keyboard(NSEvent *e){
 -(BOOL)acceptsFirstResponder{return YES;}
 -(BOOL)windowShouldClose:(id)sender{record_event(0);return NO;}
 -(void)windowDidResize:(NSNotification*)n{record_event(1);}
+-(void)mouseExited:(NSEvent*)e{if(!busy){hover=0;record_event(73);}}
 -(void)mouseMoved:(NSEvent*)e{mouse(e,4);}
 -(void)mouseDown:(NSEvent*)e{
     [window makeFirstResponder:self];focus=0;
@@ -134,8 +181,17 @@ static BOOL keyboard(NSEvent *e){
     [back drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
     for(int i=0;i<nhits;i++)if(selected(hits[i].id))ring(hits[i],surface(0x8be9d4));
     for(int i=0;i<npath;i++)ring(ancestors[i],dir_color);
-    ring(outline,file_color);
-    if(status)label(22,height-39,width-44,39,[NSString stringWithUTF8String:status],surface(0xe9f5ff),16);
+    ring(tile_outline,file_color);
+    if(busy || (status && *status)){[color(surface(0x151f2f)) setFill];NSRectFill(NSMakeRect(0,height-39,width-(busy?0:status_inset),39));}
+    if(status)label(22,height-38,width-44-(busy?210:status_inset),38,[NSString stringWithUTF8String:status],surface(0xe9f5ff),16);
+    if(busy){
+        ReadBar r=read_bar(width-44,tw_now()/10000,processed,progress_total);
+        [color(surface(0x26354a)) setFill];NSRectFill(NSMakeRect(22,height-39,width-44,5));
+        [color(surface(0x63e1c4)) setFill];NSRectFill(NSMakeRect(22+r.x,height-39,r.span,5));
+        NSString *text=r.percent>=0?[NSString stringWithFormat:@"%d%%",r.percent]:
+            busy!=1?@"":[NSString stringWithFormat:russian?@"Файлов  %llu":@"Files  %llu",(unsigned long long)processed];
+        label(width-232,height-36,210,34,text,surface(0x8be9d4),5);
+    }
 }
 @end
 
@@ -167,6 +223,9 @@ int tw_init(void){
         window=[[NSWindow alloc]initWithContentRect:rect styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
         window.title=@"Tilewood";window.contentMinSize=NSMakeSize(800,500);
         canvas=[[TWCanvas alloc]initWithFrame:rect];window.contentView=canvas;window.delegate=canvas;
+        [canvas addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+            options:NSTrackingMouseEnteredAndExited|NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect
+            owner:canvas userInfo:nil]];
         window.acceptsMouseMovedEvents=YES;
         [canvas registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         search=[[NSSearchField alloc]initWithFrame:NSMakeRect(width-222,12,200,30)];
@@ -193,7 +252,7 @@ void tw_theme(int theme,int split){
 void tw_begin(int *w,int *h){
     @autoreleasepool {
         width=MAX(800,(int)canvas.bounds.size.width);height=MAX(500,(int)canvas.bounds.size.height);
-        start_frame(w,h);
+        canvas.toolTip=nil;start_frame(w,h);
         back=[[NSBitmapImageRep alloc]initWithBitmapDataPlanes:NULL pixelsWide:width pixelsHigh:height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:width*4 bitsPerPixel:32];
         context=[NSGraphicsContext graphicsContextWithBitmapImageRep:back];
         CGContextRef c=context.CGContext;
@@ -206,6 +265,18 @@ void tw_present(void){
     [NSGraphicsContext restoreGraphicsState];context=nil;
     [canvas setNeedsDisplay:YES];[canvas displayIfNeeded];
 }
+void tw_logo(int x,int y,int size){
+    @autoreleasepool {
+        [NSApp.applicationIconImage drawInRect:NSMakeRect(x,y,size,size) fromRect:NSZeroRect
+            operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    }
+}
+void tw_panel(int x,int y,int w,int h,int r,unsigned c){
+    @autoreleasepool {
+        [color(surface(c)) setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x,y,w,h) xRadius:r yRadius:r] fill];
+    }
+}
 void tw_box(int x,int y,int w,int h,unsigned c){
     @autoreleasepool {[color(surface(c)) setFill];NSRectFill(NSMakeRect(x,y,w,h));}
 }
@@ -213,8 +284,15 @@ void tw_text(int x,int y,int w,int h,const U *s,unsigned rgb,int style){
     @autoreleasepool {label(x,y,w,h,string16(s),style&32?rgb:surface(rgb),style);}
 }
 void tw_outline(int x,int y,int w,int h,unsigned rgb){@autoreleasepool {ring((Hit){0,x,y,w,h},rgb);}}
+void tw_tip(const U *name,const U *detail,const U *path,int system_file){
+    @autoreleasepool {
+        NSString *text=[NSString stringWithFormat:@"%@\n%@\n%@",string16(name),string16(detail),string16(path)];
+        if(![canvas.toolTip isEqualToString:text])canvas.toolTip=text;
+    }
+}
 void tw_hover(int x,int y,int w,int h,const U *s){
-    free(status);status=utf8(s);outline=(Hit){0,x,y,w,h};npath=0;[canvas setNeedsDisplay:YES];
+    if(!w || !h)canvas.toolTip=nil;
+    free(status);status=utf8(s);tile_outline=(Hit){0,x,y,w,h};npath=0;[canvas setNeedsDisplay:YES];
 }
 static NSBitmapImageRep *bitmap(const uint32_t *p,int w,int h){
     NSBitmapImageRep *img=[[NSBitmapImageRep alloc]initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:w*4 bitsPerPixel:32];
@@ -313,7 +391,13 @@ int tw_action(int action,const U *path,uint64_t modified,uint64_t bytes){
 int tw_form(const U *heading,const U *spec,int mode,U *out,size_t cap){
     @autoreleasepool {
         NSAlert *dialog=[NSAlert new];dialog.messageText=string16(heading);
-        [dialog addButtonWithTitle:(russian ? @"Применить" : @"Apply")];[dialog addButtonWithTitle:(russian ? @"Отмена" : @"Cancel")];
+        BOOL viewer=mode==3;
+        if(viewer){
+            mode=1;
+            [dialog addButtonWithTitle:(russian ? @"Закрыть" : @"Close")];
+        }else{
+            [dialog addButtonWithTitle:(russian ? @"Применить" : @"Apply")];[dialog addButtonWithTitle:(russian ? @"Отмена" : @"Cancel")];
+        }
         NSString *text=string16(spec);
         NSArray *lines=mode?@[text]:[text componentsSeparatedByString:@"\n"];
         CGFloat h=mode==1?310:lines.count*34;
@@ -331,7 +415,7 @@ int tw_form(const U *heading,const U *spec,int mode,U *out,size_t cap){
             if(mode==1){
                 NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(0,0,520,270)];
                 NSTextView *f=[[NSTextView alloc]initWithFrame:scroll.bounds];
-                f.richText=NO;f.string=value;scroll.documentView=f;scroll.hasVerticalScroller=YES;
+                f.richText=NO;f.editable=!viewer;f.string=value;scroll.documentView=f;scroll.hasVerticalScroller=YES;
                 [view addSubview:scroll];[fields addObject:f];
             }else if(mode==2){
                 NSComboBox *f=[[NSComboBox alloc]initWithFrame:r];
@@ -347,7 +431,7 @@ int tw_form(const U *heading,const U *spec,int mode,U *out,size_t cap){
             }
         }
         dialog.accessoryView=view;
-        if([dialog runModal]!=NSAlertFirstButtonReturn)return -1;
+        if([dialog runModal]!=NSAlertFirstButtonReturn || viewer)return -1;
         NSMutableArray *values=[NSMutableArray array];
         for(id f in fields){
             if([f isKindOfClass:NSPopUpButton.class])[values addObject:@([f indexOfSelectedItem]).stringValue];

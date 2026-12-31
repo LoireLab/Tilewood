@@ -23,7 +23,7 @@ test "folder totals, Unicode filtering and reset" {
     apply(mut t, "", Options {})
     assert t.dirs[0].bytes == 110
     let colors = palette(scheme(Options {})) ?? Map.new<str,u32>()
-    assert shade(Entry { name: "x.PNG", size: 1 }, Options {}, colors) == 0x46d6bf
+    assert shade(Entry { name: "x.PNG", size: 1 }, Options {}, colors) == 0x89ddc9
 }
 
 test "two proportional rectangles in landscape and portrait" {
@@ -86,7 +86,7 @@ test "English formatting and locale-independent filter keys" {
     assert human(1073741824,false) == "1.0 GiB"
     assert percent(1,1000000,false) == "<0.1%"
     assert percent(50,200,false) == "25.0%"
-    assert groups(false)[0].title == "Video & audio"
+    assert groups(false,true)[0].title == "Video & audio"
     assert extension_label(extension("README"),false) == "(no extension)"
     assert extension_label(extension("README"),true) == "(без расширения)"
     assert entry_label(Entry { name:"Свободно", size:1 },false) == "Свободно"
@@ -95,14 +95,19 @@ test "English formatting and locale-independent filter keys" {
 }
 
 test "language preference and existing profiles" {
-    let saved = std.json.encode(Options { language: 2, sort: 3 })
+    let saved = std.json.encode(Options { language: 2, sort: 3, folder_names:false, contrast:false })
     let current = std.json.decode<Options>(saved) ?? Options {}
-    assert current.language == 2 && current.sort == 3
-    let legacy = saved.replace("\"language\":2,", "")
+    assert current.language == 2 && current.sort == 3 && !current.folder_names && !current.contrast
+    let legacy = saved.replace("\"language\":2,", "").replace("\"folder_names\":false,", "").replace("\"contrast\":false,","")
     assert !legacy.contains("language")
     let restored = std.json.decode<Options>(legacy) ?? Options {}
-    assert restored.language == 0 && restored.sort == 3
+    assert restored.language == 0 && restored.sort == 3 && restored.folder_names && restored.contrast
     assert !valid_options(Options { language: 3 })
+    assert Options {}.grouping==0 && !valid_options(Options {grouping:4})
+    let previous=legacy.replace("\"grouping\":0,","")
+    assert (std.json.decode<Options>(previous) ?? Options {grouping:2}).grouping==0
+    let grouped=std.json.encode(Options {grouping:3})
+    assert (std.json.decode<Options>(grouped) ?? Options {}).grouping==3
 }
 
 test "IEC size formatting" {
@@ -153,11 +158,13 @@ test "formats, schemes and validation" {
     let p = palette(o.scheme) ?? Map.new<str,u32>()
     assert shade(Entry { name: "test.Png", size: 1 }, o, p) == 0x010203
     let saved = std.json.decode<Options>(std.json.encode(o)) ?? Options {}
+    let old=std.json.decode<Options>(std.json.encode(o).replace("\"checkpoint\":false,","")) ?? Options {}
+    assert old.sort==2 && !old.checkpoint
     assert saved.sort == 2 && saved.history.len() == 1 && saved.scheme == o.scheme
 }
 
 test "offline XML and TRE roundtrip with dates, nested Unicode and escaped names" {
-    provide { Win } {
+    provide { Win, IO } {
         let input = "<node name=\"X:\\\"><node name=\"A &amp; B\"><leaf name=\"ёж.jpg\" size=\"43\" moddate=\"2025-02-18 09:10:11\"/></node></node>"
         let t = parse_tree(input) ?? Tree {}
         assert t.dirs.len() == 2 && t.offline
@@ -186,10 +193,44 @@ test "map depth, flat strips and BMP dimensions" {
     let shallow = render(t,0,120,80,Options { depth: 1 })
     assert shallow.tiles.len() == 1 && shallow.tiles[0].dir == 0
     let deep = render(t,0,120,80,Options { mode: 2 })
-    assert deep.tiles.len() == 2 && deep.tiles[0].rect.h == 39
+    assert deep.tiles.len() == 2 && deep.tiles[0].rect.h == 40
+    assert shallow.folders.is_empty() && deep.folders.len()==1
     let bmp = bitmap(deep)
     assert bmp.len() == 54 + 120*80*4 && bmp[0] == 66 && bmp[1] == 77
     assert bmp[18] == 120 && bmp[22] == 80
+}
+
+test "nested folders keep the full map and only the caption targets the folder" {
+    let a=App {height:400}
+    a.tree.dirs.push(Folder {path:".",items:[Entry {name:"A",size:0,child:1}]})
+    a.tree.dirs.push(Folder {path:"A",items:[Entry {name:"B",size:0,child:2}]})
+    a.tree.dirs.push(Folder {path:"B",items:[Entry {name:"f",size:20}]})
+    apply(mut a.tree,"",Options {})
+    for mode in 0..4u64 {
+        a.chart=render(a.tree,0,160,90,Options {mode})
+        let r=a.chart.tiles[0].rect
+        assert r.x==0 && r.y==0 && r.w==160 && r.h==90 && a.chart.folders.len()==1
+    }
+    assert render(a.tree,0,96,64,Options {}).folders.is_empty()
+    a.captions=[Tile {rect:Rect {x:6,y:6,w:52,h:22},dir:0,index:0}]
+    let hit=map_hit(a,30,145) ?? a.chart.tiles[0]
+    assert hit.dir==0 && hit.rect.w==160 && hit.rect.h==90
+    assert file_label_y(a.chart.tiles[0].rect,a.captions)>=53
+    assert file_label_y(Rect {x:0,y:0,w:120,h:48},a.captions)==-1
+    a.captions=[]
+    assert (map_hit(a,30,145) ?? hit).dir==2
+}
+
+test "drive summaries and narrow tiles stay readable on a dense map" {
+    assert label_room(Rect {x:0,y:0,w:90,h:203})
+    assert label_room(Rect {x:0,y:0,w:72,h:83})
+    assert !label_room(Rect {x:0,y:0,w:54,h:55})
+    assert !label_room(Rect {x:0,y:0,w:130,h:32})
+    assert count_text(0)=="0" && count_text(1000)=="1 000"
+    assert count_text(2965821)=="2 965 821"
+    assert elapsed_text(998,false)=="998 ms" && elapsed_text(5978,true)=="6,0 с"
+    assert elapsed_text(5240,false)=="5.2 s"
+    assert compact_size(870589536000,true)=="810,8 ГиБ"
 }
 
 test "date sort, zero area tail and reversible hidden subtree" {
@@ -210,7 +251,7 @@ test "date sort, zero area tail and reversible hidden subtree" {
 }
 
 test "legacy tree attributes and subtree selection" {
-    provide { Win } {
+    provide { Win, IO } {
         let sample = "<node>\n< nname =\"folder\">\n< leaf >\n< lname=\"a.jpg\">\n< lsize=\"400\">\n< ltype=\"32\">\n< /leaf >\n</node>\n</end >"
         let parsed = parse_tree(sample) ?? Tree {}
         assert parsed.offline && parsed.dirs.len() == 1
@@ -256,15 +297,46 @@ test "portable cache validates bytes and restores metadata offline" {
     assert restored.offline && restored.captured==123
     apply(mut restored,"",Options {})
     assert restored.dirs[0].bytes==777 && restored.dirs[1].items[0].modified==42
-    assert legend_totals(restored,0)==[777u64,0,0,0,0,0]
+    let dominant=Map.new<u64,u64>()
+    assert legend_totals(restored,0,mut dominant)==[777u64,0,0,0,0,0]
     assert unpack(b.view_of()[0..b.len()-1]).is_none()
     t.dirs[0].items[0].child=3
     let invalid=pack_tree(t)
     assert unpack(invalid.view_of()).is_none()
 }
 
+test "column sort keeps expanded children, selection and map order" {
+    let a=App {}
+    a.tree.dirs.push(Folder {path:".",items:[Entry {name:"Z",size:0,child:1},Entry {name:"A",size:1,category:1}]})
+    a.tree.dirs.push(Folder {path:"Z",items:[Entry {name:"b",size:7,category:2},Entry {name:"a",size:4,category:3}]})
+    apply(mut a.tree,"",a.opts)
+    let _=a.expanded.insert(1)
+    a.pin=.Some(Row {dir:0,index:0})
+    sort_rows(mut a,0)
+    assert list_ascending(a) && a.list.len()==4 && a.list[0].index==1
+    assert a.list[1].score==11 && a.list[2].depth==1 && a.list[2].score==4
+    sort_rows(mut a,1)
+    sort_rows(mut a,1)
+    assert !list_ascending(a) && a.list[0].score==11 && a.list[1].score==7
+    assert a.tree.dirs[0].items[0].name=="Z" && a.pin.is_some()
+    assert legend_totals(a.tree,0,mut a.dominant)==[0u64,1,7,4,0,0]
+    assert (a.dominant.get(1) ?? 9)==2
+}
+
+test "toolbar counts effective conditions and supports classic colors" {
+    let o=Options {mask:5,rules:Rules {enabled:true,minimum:1,exclude:"*.tmp"}}
+    assert filter_count(o,"abc")==5 && filter_count(Options {},"")==0
+    assert compact_size(1073741824,true)=="1 ГиБ"
+    assert short_share(1,4,false)=="25%" && short_share(0,0,true)=="—"
+    assert groups(false,false)[1].rgb==0x46d6bf
+    let classic=Options {soft:false}
+    let colors=palette(scheme(classic)) ?? Map.new<str,u32>()
+    assert shade(Entry {name:"x.png",size:10},classic,colors)==0x46d6bf
+    assert menu_label("A\nB\tC")=="A B C"
+}
+
 test "the six category predicates agree with the palette" {
-    let kinds=groups(true)
+    let kinds=groups(true,true)
     for i in 0..kinds.len() {
         for ext in std.text.split_whitespace(kinds[i].extensions) {
             assert kind_of("file.$ext").to_u64()==i
@@ -317,7 +389,7 @@ test "rankings include nested objects and limit only top lists" {
     let expanded=Set.new<u64>()
     let _=expanded.insert(1)
     let rows=Vec.new<Row>()
-    children(t,0,expanded,0,mut rows)
+    children(t,0,expanded,0,mut rows,true,2,false)
     assert rows.len()==282 && rows[1].depth==1
 }
 
@@ -347,7 +419,7 @@ test "reports quote CSV and encode UTF-8 JSON" {
 }
 
 test "tab switching retains folder history and keeps only one active tree" {
-    provide { Win } {
+    provide { Win, IO } {
         let a=App {tree:Tree {dirs:[Folder {path:"a"},Folder {path:"b"}]}}
         visit(mut a,1)
         switch_tab(mut a,1,false)
@@ -365,4 +437,265 @@ test "Unix roots and case-sensitive paths" {
     let t = Tree { dirs:[Folder {path:"/"},Folder {path:"/a"},Folder {path:"/A"}] }
     assert locate(t,"/A")==2
     assert locate(t,"/a")==1
+}
+
+test "portable licenses include the application, compiler, Unicode and third-party notices" {
+    let text = license_text()
+    assert text.contains("Copyright (c) 2026 LoireLab")
+    assert text.contains("Copyright (c) 2026 Anomaly")
+    assert text.contains("UNICODE LICENSE V3")
+    assert text.contains("# Third-Party Notices")
+}
+
+test "drive picker preserves roots, ignores truncated records and fits small windows" {
+    let drives = drive_paths([3u16,3,67,58,92,0,4,47,1105,10,32,4,3,90])
+    assert drives.len()==2
+    assert drives[0].path=="C:\\" && drives[0].kind==3
+    assert drives[1].path=="/ё\n "
+    assert drive_name(drives[0],false)=="Local disk"
+    assert drive_name(drives[0],true)=="Локальный диск"
+    assert drive_rows(500)==3 && drive_rows(760)==6
+}
+
+test "paused queue only revisits unfinished folders and prioritizes their subtree" {
+    let t=Tree {dirs:[
+        Folder {path:"/",complete:true,items:[Entry {name:"file",size:12}]},
+        Folder {path:"/a",complete:true},
+        Folder {path:"/b"},
+        Folder {path:"/a/1",parent:1}
+    ]}
+    let w=resume_walk(t,0,0)
+    assert w.files==1 && w.bytes==12 && w.queue==[2u64,3]
+    prioritize(mut w,t,1)
+    assert w.urgent==[3u64] && w.queue==[2u64]
+    prioritize(mut w,t,0)
+    assert w.urgent.is_empty() && w.queue==[2u64,3]
+    assert grain(16,1)==16 && grain(32,2)==16 && grain(64,4)==16
+    assert grain(8192,0)==2
+}
+
+test "replacing a branch keeps untouched siblings, nested paths and accurate totals" {
+    let t=Tree {skipped:3,metric:2,unknown:1,dirs:[
+        Folder {path:"/",items:[Entry {name:"a",size:0,child:1},Entry {name:"b",size:0,child:2}]},
+        Folder {path:"/a",skipped:2,items:[Entry {name:"old",size:0,child:3}]},
+        Folder {path:"/b",skipped:1,items:[Entry {name:"keep",size:0,child:4}]},
+        Folder {path:"/a/old",parent:1},
+        Folder {path:"/b/keep",parent:2,items:[Entry {name:"x",size:5}]}
+    ]}
+    let fresh=Tree {dirs:[
+        Folder {path:"/a",items:[Entry {name:"new",size:0,child:1}]},
+        Folder {path:"/a/new",items:[Entry {name:"sub",size:0,child:2}]},
+        Folder {path:"/a/new/sub",parent:1,items:[Entry {name:"y",size:7}]}
+    ]}
+    assert splice_branch(mut t,1,mut fresh)==1
+    assert t.dirs.len()==6 && t.dirs[2].items[0].child==3 && t.dirs[4].parent==1 && t.dirs[5].parent==4
+    assert t.metric==0 && issue_count(t)==1 && t.unknown==0
+    apply(mut t,"",Options {})
+    assert t.dirs[0].bytes==12 && t.dirs[0].files==2
+}
+
+test "checkpoint validates pending paths, timestamps and separates history" {
+    let root=if std.path.host_flavor() is .Windows { "D:\\test" } else { "/test" }
+    let tree=Tree {captured:1,cancelled:true,dirs:[
+        Folder {path:root.clone(),complete:true,items:[Entry {name:"folder",size:0,child:1}]},
+        Folder {path:join(root,"folder")}
+    ]}
+    let b=pack_tree(tree)
+    let t=unpack(b.view_of()) ?? Tree {}
+    assert valid_checkpoint(t,2) && t.offline && t.dirs[0].complete && !t.dirs[1].complete
+    assert !valid_checkpoint(t,864000000002)
+    t.dirs[1].path="unrelated"
+    assert !valid_checkpoint(t,2)
+    tree.cancelled=false
+    let saved=pack_tree(tree)
+    assert !valid_checkpoint(unpack(saved.view_of()) ?? Tree {},2)
+}
+
+test "only WIM files can pass the reparse filter and skip totals preserve missing details" {
+    assert reparse_reason(1024,0x80000008)==0 && reparse_reason(1040,0x80000008)!=0
+    assert reparse_reason(1024,0xa000000c)== -1 && reparse_reason(1040,0xa0000003)== -1
+    assert reparse_reason(1024,0x8000001b)== -5 && reparse_reason(1024,0x80000023)== -6
+    assert reparse_reason(1024,0)!=0 && reparse_reason(1024,0x9000001a)!=0
+    let denied=if std.path.host_flavor() is .Windows {5} else {13}
+    let t=Tree {skipped:5,dirs:[Folder {path:"/",issues:[
+        Issue {path:"/link",code:-1},Issue {path:"/alias",code:-5},Issue {path:"/locked",code:denied}
+    ]}]}
+    let text=issues(t,false,[],0)
+    assert text.contains("Access denied    1") && text.contains("Links and mounts    1")
+    assert text.contains("Special entries    1") && text.contains("No saved details    2")
+    assert text.contains("/locked") && text.contains("/alias") && text.contains("Showing 3 of 5")
+}
+
+test "skips and unmeasured items only count for the active metric" {
+    let t=Tree {dirs:[Folder {path:"/",issues:[Issue {path:"/link",code:-1}]}],
+        skipped:1,unknown:1,missing:[Issue {path:"/busy",code:-2}]}
+    assert issue_count(t)==1 && issues(t,false,[],0).contains("/link") && !issues(t,true,[],0).contains("/busy")
+    t.metric=1
+    assert issue_count(t)==2 && issues(t,true,[],0).contains("/busy")
+}
+
+test "Windows memory file guidance is limited to live system files at a drive root" {
+    let e=Entry {name:"PageFile.SYS",size:42,attrs:0x26}
+    assert system_file("C:\\",e,false)==1
+    assert system_file("C:\\",e,true)==0
+    assert system_file("C:\\Backup",e,false)==0 && system_file("\\\\server\\C\\",e,false)==0
+    assert system_file("1:\\",e,false)==0 && system_file("/",e,false)==0
+    e.name="HIBERFIL.SYS"
+    assert system_file("d:\\",e,false)==2
+    e.name="swapfile.sys"
+    assert system_file("C:\\",e,false)==3
+    for attrs in [0u32,2,4,0x16,0x406] {
+        e.attrs=attrs
+        assert system_file("C:\\",e,false)==0
+    }
+    e.attrs=6
+    e.name="pagefile.sys.bak"
+    assert system_file("C:\\",e,false)==0
+}
+
+test "zero byte files stay in contents but search misses stay hidden" {
+    let t=Tree {dirs:[Folder {path:"root",items:[
+        Entry {name:"empty.txt",size:0}, Entry {name:"hidden.txt",size:0,attrs:2},
+        Entry {name:"nested",child:1,size:0}, Entry {name:"unrelated",size:9}
+    ]},Folder {path:"root/nested",items:[Entry {name:"other.txt",size:0}]}]}
+    let open=Set.new<u64>()
+    let _=open.insert(1)
+    apply(mut t,".txt",Options {hidden:false})
+    let rows=Vec.new<Row>()
+    children(t,0,open,0,mut rows,false,2,false)
+    assert rows.len()==3 && t.dirs[0].files==2 && t.dirs[0].bytes==0
+    apply(mut t,"missing",Options {})
+    rows=[]
+    children(t,0,open,0,mut rows,true,2,false)
+    assert rows.is_empty()
+}
+
+test "contrast separates identical neighbours and labels dense branches without moving tiles" {
+    let t=Tree {dirs:[
+        Folder {path:"/",items:[Entry {name:"A",size:0,child:1}]},
+        Folder {path:"/A",items:[Entry {name:"B",size:0,child:2},Entry {name:"c",size:12}]},
+        Folder {path:"/A/B",parent:1}
+    ]}
+    for i in 0..12 { t.dirs[2].items.push(Entry {name:"$i",size:2}) }
+    apply(mut t,"",Options {})
+    let on=render(t,0,600,300,Options {})
+    let off=render(t,0,600,300,Options {contrast:false})
+    assert on.folders.len()==2 && off.folders.len()==1 && on.folders[1].dir==1
+    assert on.tiles.len()==13 && off.tiles.len()==13
+    for i in 0..on.tiles.len() {
+        let r=on.tiles[i].rect
+        let s=off.tiles[i].rect
+        assert r.x==s.x && r.y==s.y && r.w==s.w && r.h==s.h
+    }
+    let b=on.tiles[1].rect
+    let k=((b.y+3)*600+b.x+3).to_u64()
+    assert on.pixels[k]!=off.pixels[k] && on.pixels[0]!=on.pixels[601]
+}
+
+test "grouping preserves visible totals, real targets, free space and the original layout" {
+    let a=App {height:534}
+    a.tree.dirs=[Folder {path:"/",items:[
+        Entry {name:"media",size:0,child:1},Entry {name:"big.sys",size:1000,category:3},
+        Entry {name:"",size:500,space:true}
+    ]},Folder {path:"/media"}]
+    for i in 0..600u64 {
+        a.tree.dirs[1].items.push(Entry {name:"file$i",size:10,category:(i%2).to_u8()})
+    }
+    let o=Options {free:true,sort:1,ascending:true}
+    apply(mut a.tree,"",o)
+    let original=render(a.tree,0,600,300,o)
+    for mode in 1..4u64 {
+        o.grouping=mode
+        a.chart=render(a.tree,0,600,300,o)
+        let sum=0u64
+        let free=0u64
+        assert a.chart.tiles.len()<original.tiles.len()
+        for tile in a.chart.tiles {
+            let r=tile.rect
+            if tile.bucket==0 {
+                let e=a.tree.dirs[tile.dir].items[tile.index]
+                sum+=e.visible
+                if e.space {free+=e.visible}
+            } else {
+                let p=a.chart.buckets[tile.bucket-1]
+                sum+=p.bytes
+                let hit=map_hit(a,22+r.x+r.w/2,136+r.y+r.h/2)
+                assert hit.is_some() && (hit ?? tile).bucket==tile.bucket
+                if mode==3 {assert p.kind<2 && p.bytes==3000 && p.files==300}
+                if mode==1 {assert p.kind==6 && p.files==600 && p.mix[0]==3000 && p.mix[1]==3000}
+            }
+        }
+        assert free==500 && sum==7500
+        if mode==3 {assert a.chart.buckets.len()==2}
+        if mode==1 {assert a.chart.buckets.len()==1}
+    }
+    o.grouping=0
+    assert render(a.tree,0,600,300,o).pixels==original.pixels
+    o.mask=2
+    o.grouping=3
+    apply(mut a.tree,"",o)
+    let filtered=render(a.tree,1,600,300,o)
+    assert filtered.buckets.len()==1 && filtered.buckets[0].bytes==3000 && filtered.buckets[0].kind==1
+    a.tree.diff=true
+    assert render(a.tree,1,600,300,o).buckets.is_empty()
+}
+
+test "type groups in a dense root include the small folders and open the chosen filter" {
+    let a=App {opts:Options {grouping:3}}
+    a.tree.dirs.push(Folder {path:"/"})
+    for i in 1..=100u64 {
+        a.tree.dirs[0].items.push(Entry {name:"d$i",child:i,size:0})
+        a.tree.dirs.push(Folder {path:"/d$i",items:[Entry {name:"p",size:3,category:1},Entry {name:"d",size:1,category:4}]})
+    }
+    apply(mut a.tree,"",a.opts)
+    a.chart=render(a.tree,0,180,120,a.opts)
+    assert a.chart.buckets.len()==2 && a.chart.buckets[0].bytes==300
+    let tile=a.chart.tiles[0]
+    provide {Win} {
+        assert group_pointer(mut a,tile,11)
+    }
+    assert a.opts.mask==2 && a.opts.grouping==0 && a.tree.dirs[0].bytes==300
+    assert a.tree.dirs[0].files==100 && a.tree.dirs[1].items.len()==2
+}
+
+test "narrow strips keep boundaries and custom archive colors" {
+    let t=Tree {dirs:[Folder {path:"root",items:[
+        Entry {name:"a.zip",category:2,size:5},Entry {name:"b.zip",category:2,size:5},Entry {name:"c.7z",category:2,size:4}
+    ]}]}
+    let o=Options {mode:2,scheme:"zip 0 168 79\n7z 0 0 0"}
+    apply(mut t,"",o)
+    let c=render(t,0,6,12,o)
+    assert c.tiles.len()==3 && c.pixels[0]!=c.pixels[2]
+    assert c.swatches[4]==0x00a84f && c.swatches[5]==0
+    assert tile_ink(0x00a84f)==0x061423 && tile_ink(0x080818)==0xffffff
+    assert render(t,0,6,12,Options {colors:false}).swatches.is_empty()
+}
+
+test "tabs distinguish sibling projects and preserve menu paths" {
+    let a=App {tree:Tree {dirs:[Folder {path:"D:\\Job-1\\Exports"}]}, tabs:[
+        Page {tree:Tree {dirs:[Folder {path:"D:\\Job-2\\Exports"}]}},Page {}
+    ]}
+    assert tab_names(a)==["Job-1 / Exports","Job-2 / Exports","New"]
+    assert tab_path(a,1)=="D:\\Job-2\\Exports"
+}
+
+test "smooth and shaded finishes keep each layout, color and tile boundaries" {
+    let t=Tree {dirs:[Folder {path:"/",items:[Entry {name:"a.png",size:12},Entry {name:"b.zip",size:8},Entry {name:"c.wav",size:5}]}]}
+    apply(mut t,"",Options {})
+    assert smooth(Options {}.mode)
+    assert !valid_options(Options {mode:4})
+    for mode in 0..2u64 {
+        let flat=with_finish(mode,true)
+        assert smooth(flat) && with_finish(flat,false)==mode
+        let a=render(t,0,180,100,Options {mode})
+        let b=render(t,0,180,100,Options {mode:flat})
+        assert a.tiles.len()==3 && b.tiles.len()==3
+        for i in 0..a.tiles.len() {
+            let r=a.tiles[i].rect
+            let s=b.tiles[i].rect
+            assert r.x==s.x && r.y==s.y && r.w==s.w && r.h==s.h
+        }
+        assert b.pixels[0]==0x89ddc9 && b.pixels[20*180+20]==b.pixels[0]
+        assert a.pixels[20*180+20]!=a.pixels[0]
+    }
 }

@@ -57,7 +57,7 @@ fn snapshot(tree: Tree, root: u64, tre: bool) -> str needs { Win } {
 }
 
 // Both formats use quoted attributes. TRE puts each one in a separate tag.
-fn parse_fields(mut e: Entry, data: str) -> bool needs { Win } {
+fn parse_fields(mut e: Entry, data: str) -> bool needs { IO } {
     let p = 0u64
     while p < data.len() {
         let eq = data.find_from("=", p) ?? data.len()
@@ -79,9 +79,9 @@ fn parse_fields(mut e: Entry, data: str) -> bool needs { Win } {
                 if n > 4294967295 { return false }
                 e.attrs = n.to_u32()
             },
-            "crdate" => e.created = Win.date(wide(value), 0),
-            "moddate" => e.modified = Win.date(wide(value), 0),
-            "accdate" => e.accessed = Win.date(wide(value), 0),
+            "crdate" => e.created = IO.date(wide(value), 0),
+            "moddate" => e.modified = IO.date(wide(value), 0),
+            "accdate" => e.accessed = IO.date(wide(value), 0),
             _ => {},
         }
         p = end + 1
@@ -89,7 +89,7 @@ fn parse_fields(mut e: Entry, data: str) -> bool needs { Win } {
     true
 }
 
-fn parse_tree(text: str) -> Option<Tree> needs { Win } {
+fn parse_tree(text: str) -> Option<Tree> needs { IO } {
     let tree = Tree { offline: true }
     let stack = Vec.new<u64>()
     let p = 0u64

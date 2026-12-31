@@ -25,7 +25,11 @@ jobs:
           if ((Get-FileHash "$env:RUNNER_TEMP/tool.zip").Hash -ne '096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b') {throw "checksum"}
           Expand-Archive "$env:RUNNER_TEMP/tool.zip" "$env:RUNNER_TEMP/tool"
           $env:PATH=(Get-ChildItem "$env:RUNNER_TEMP/tool" -Filter blood.exe -Recurse | Select-Object -First 1).DirectoryName+';'+$env:PATH
-          ./build.ps1
+          ./build.ps1 -Archive "$env:RUNNER_TEMP/portable.zip"
+          $zip = [IO.Compression.ZipFile]::OpenRead("$env:RUNNER_TEMP/portable.zip")
+          try {
+            if ($zip.Entries.Count -ne 1 -or $zip.Entries[0].FullName -cne "Tilewood.exe") {throw "Unexpected ZIP contents"}
+          } finally { $zip.Dispose() }
           ./smoke.ps1
           python native/fixture.py Tilewood.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

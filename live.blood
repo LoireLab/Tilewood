@@ -1,0 +1,204 @@
+namespace tilewood
+
+fn map_hit(a:App,x:i32,y:i32) -> Option<Tile> {
+    if x<22 || y<136 || x>=22+a.chart.width || y>=a.height-98 { return .None }
+    for tag in a.captions {
+        if tag.rect.contains(x-22,y-136) {
+            let child=a.tree.dirs[tag.dir].items[tag.index].child
+            if a.chart.bounds.get_view(child) is .Some(b) {
+                return .Some(Tile {rect:Rect {x:b.x+22,y:b.y+136,w:b.w,h:b.h},dir:tag.dir,index:tag.index})
+            }
+        }
+    }
+    for tile in a.chart.tiles {
+        if tile.rect.contains(x-22,y-136) {
+            let r=tile.rect
+            r.x+=22
+            r.y+=136
+            return .Some(Tile { rect:r,dir:tile.dir,index:tile.index,bucket:tile.bucket })
+        }
+    }
+    .None
+}
+
+fn resume_walk(t:Tree, focus:u64, limit:i32) -> Walk {
+    let w=Walk {queue:[], limit, focus}
+    for i in 0..t.dirs.len() {
+        if !t.dirs[i].complete {
+            if focus>0 && inside(t,i,focus) { w.urgent.push(i) }
+            else { w.queue.push(i) }
+            continue
+        }
+        for e in t.dirs[i].items {
+            if e.child==0 && !e.space {
+                w.files+=1
+                w.bytes+=e.size
+            }
+        }
+    }
+    w
+}
+
+fn preview_target(a:App, id:i32, x:i32, y:i32) -> u64 {
+    if id==12 { return 0 }
+    if id==8 || id==103 { return a.tree.dirs[a.current].parent }
+    if id>=200 && id<300 && (id-200).to_u64()<a.crumbs.len() { return a.crumbs[(id-200).to_u64()] }
+    if id>=1000 && id<3000 && (id%1000).to_u64()<a.list.len() {
+        let r=a.list[(id%1000).to_u64()]
+        if !r.virtual {
+            let child=a.tree.dirs[r.dir].items[r.index].child
+            return if child>0 { child } else { r.dir }
+        }
+    }
+    if id==2 && map_hit(a,x,y) is .Some(tile) {
+        if tile.bucket!=0 { return tile.dir }
+        let child=a.tree.dirs[tile.dir].items[tile.index].child
+        let dest=if child>0 {child} else {tile.dir}
+        while dest!=a.current && a.tree.dirs[dest].parent!=a.current { dest=a.tree.dirs[dest].parent }
+        return dest
+    }
+    a.current
+}
+
+fn scan_live(mut p:App) needs { Win, Disk, IO, Progress, std.tasks.Tasks } {
+    let w=resume_walk(p.tree,p.current,Progress.readers(wide(p.tree.dirs[0].path)))
+    let next=std.perf.now_ns()+600000000
+    let shown=false
+    while pending(w) && !p.tree.cancelled {
+        advance(mut p.tree,mut w)
+        if p.tree.cancelled { break }
+        let x=0i32
+        let y=0i32
+        let id=Win.preview(mut x,mut y)
+        let dest=if shown && id>0 { preview_target(p,id,x,y) } else { p.current }
+        let changed=dest!=p.current
+        if changed {
+            p.current=dest
+            prioritize(mut w,p.tree,dest)
+        }
+        if pending(w) && (changed || std.perf.now_ns()>=next || (shown && id==1)) {
+            apply(mut p.tree,p.query,p.opts)
+            draw(mut p,true)
+            Win.hover(0,0,0,0,wide(tr(p.ru,"Esc to pause      Partial map      Click a folder to scan it first","Пауза  Esc      Предпросмотр      Щелчок по папке даёт ей приоритет")))
+            next=std.perf.now_ns()+1250000000
+            shown=true
+        }
+    }
+}
+
+// Compact the old branch in one pass. Both scans assign parents before children.
+fn splice_branch(mut t:Tree, index:u64, mut fresh:Tree) -> u64 {
+    let ids=Vec.filled<u64>(t.dirs.len(),0)
+    let drop=Vec.filled<bool>(t.dirs.len(),false)
+    let dirs=Vec.new<Folder>()
+    let parent=t.dirs[index].parent
+    let skipped=fresh.skipped
+    for i in 0..t.dirs.len() {
+        drop[i]=i==index || drop[t.dirs[i].parent]
+        if drop[i] && i!=index { continue }
+        ids[i]=dirs.len()
+        if i==index { dirs.push(Folder {path:""}) }
+        else {
+            skipped+=t.dirs[i].skipped
+            dirs.push(std.mem.replace(mut t.dirs[i],Folder {path:""}))
+        }
+    }
+    for d in mut dirs {
+        d.parent=ids[d.parent]
+        for e in mut d.items { if e.child>0 { e.child=ids[e.child] } }
+    }
+    let root=ids[index]
+    let offset=dirs.len()-1
+    let first=true
+    for d in move std.mem.take(mut fresh.dirs) {
+        for e in mut d.items { if e.child>0 { e.child+=offset } }
+        if first {
+            d.parent=ids[parent]
+            dirs[root]=move d
+            first=false
+        } else {
+            d.parent=if d.parent==0 { root } else { d.parent+offset }
+            dirs.push(move d)
+        }
+    }
+    t.dirs=move dirs
+    t.skipped=skipped
+    t.unknown=0
+    t.missing=[]
+    t.metric=0
+    root
+}
+
+fn issue_count(t:Tree) -> u64 { t.skipped+if t.metric>0 { t.unknown } else { 0 } }
+
+fn access_denied(code:i32) -> bool {
+    if std.path.host_flavor() is .Windows { code==5 } else { code==13 || code==1 }
+}
+
+fn issue_line(issue:Issue, ru:bool) -> str {
+    let code=issue.code
+    let reason=if code == -1 { tr(ru,"Link or mount skipped","Ссылка или точка подключения пропущена") }
+        else if code == -2 { tr(ru,"Allocation unavailable","Размер на диске недоступен") }
+        else if code == -3 { tr(ru,"Invalid file name","Некорректное имя файла") }
+        else if code == -4 { tr(ru,"Could not compare","Не удалось сравнить") }
+        else if code == -5 { tr(ru,"App execution alias","Псевдоним приложения") }
+        else if code == -6 { tr(ru,"Unix socket","Сокет Unix") }
+        else if code == -7 { tr(ru,"Special entry or link","Специальный объект или ссылка") }
+        else if code==2 { tr(ru,"Not found","Не найдено") }
+        else if access_denied(code) { tr(ru,"Access denied","Нет доступа") }
+        else { if ru { "Ошибка ОС $code" } else { "OS error $code" } }
+    let path=issue.path.replace("\t"," ").replace("\n"," ").replace("\r"," ")
+    "$reason    $path"
+}
+
+fn issues(t:Tree,ru:bool,errors:[Issue],skipped:u64) -> str {
+    let denied=0u64
+    let links=0u64
+    let special=0u64
+    let other=0u64
+    let paths=Vec.new<str>()
+    let excluded=Vec.new<str>()
+    for d in t.dirs {
+        for issue in d.issues {
+            if access_denied(issue.code) { denied+=1 }
+            else if issue.code == -1 { links+=1 }
+            else if issue.code<= -5 { special+=1 }
+            else { other+=1 }
+            if issue.code == -1 || issue.code<= -5 {
+                if excluded.len()<1024 { excluded.push(issue_line(issue,ru)) }
+            } else if paths.len()<1024 { paths.push(issue_line(issue,ru)) }
+        }
+    }
+    let lines=Vec.new<str>()
+    if denied>0 { lines.push(if ru { "Нет доступа    $denied" } else { "Access denied    $denied" }) }
+    if links>0 { lines.push(if ru { "Ссылки и точки подключения    $links" } else { "Links and mounts    $links" }) }
+    if special>0 { lines.push(if ru { "Специальные объекты    $special" } else { "Special entries    $special" }) }
+    if other>0 { lines.push(if ru { "Другие ошибки обхода    $other" } else { "Other scan errors    $other" }) }
+    let known=denied+links+special+other
+    if t.skipped>known {
+        let rest=t.skipped-known
+        lines.push(if ru { "Без сохранённых подробностей    $rest" } else { "No saved details    $rest" })
+    }
+    if t.metric>0 && t.unknown>0 {
+        lines.push(if ru { "Не удалось измерить на диске    ${t.unknown}" } else { "Allocation unavailable    ${t.unknown}" })
+    }
+    if skipped>0 { lines.push(if ru { "Не удалось сравнить    $skipped" } else { "Comparison failed    $skipped" }) }
+    if links>0 { lines.push(tr(ru,"Open a link target separately to avoid counting it twice.","Чтобы не считать данные дважды, откройте цель ссылки отдельно.")) }
+    lines.push("")
+    for e in errors { if paths.len()<1024 { paths.push(issue_line(e,ru)) } }
+    if t.metric>0 {
+        for issue in t.missing {
+            if paths.len()>=1024 { break }
+            paths.push(issue_line(issue,ru))
+        }
+    }
+    for line in excluded {
+        if paths.len()>=1024 { break }
+        paths.push(line.clone())
+    }
+    let n=issue_count(t)+skipped
+    let shown=paths.len()
+    for line in paths { lines.push(line.clone()) }
+    if n>shown { lines.push(if ru { "Показано $shown из $n" } else { "Showing $shown of $n" }) }
+    std.text.join(lines,if std.path.host_flavor() is .Windows { "\r\n" } else { "\n" })
+}

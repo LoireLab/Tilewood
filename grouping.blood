@@ -1,0 +1,190 @@
+namespace tilewood
+
+// Kind 7 references an entry, 6 combines small neighbours, 0..5 are file types.
+// Only real entries may become targets of file actions.
+struct Part {
+    bytes:u64
+    index:u64 = 0
+    kind:u64 = 7
+    files:u64 = 0
+    mix:Vec<u64> = []
+}
+
+fn file_count(n:u64,ru:bool) -> str {
+    let count=count_text(n)
+    if !ru { return if n==1 { "1 file" } else { "$count files" } }
+    if n%100>=11 && n%100<=14 { return "$count файлов" }
+    if n%10==1 { return "$count файл" }
+    if n%10>=2 && n%10<=4 { return "$count файла" }
+    "$count файлов"
+}
+
+fn group_names(ru:bool) -> Vec<str> {
+    if ru { ["Без группировки","По масштабу","По папкам","По типам"] }
+    else { ["No grouping","By scale","By folder","By file type"] }
+}
+
+fn grouping_menu(mut a:App,x:i32,y:i32) -> bool needs { Win } {
+    let names=group_names(a.ru)
+    let lines=Vec.new<str>()
+    for i in 0..names.len() { lines.push("${check(a.opts.grouping==i)}${names[i]}") }
+    let id=Win.menu(wide(std.text.join(lines,"\n")),x,y)
+    if id<=0 || id>4 || a.opts.grouping==(id-1).to_u64() { return false }
+    a.opts.grouping=(id-1).to_u64()
+    true
+}
+
+// Each collapsed subtree is visited at most once. Use visible bytes so
+// filters, allocation and hard-link accounting agree with the real tree.
+fn add_types(t:Tree,mut todo:Vec<u64>,mut bytes:Vec<u64>,mut files:Vec<u64>) {
+    while !todo.is_empty() {
+        let d=todo.pop() ?? 0
+        for e in t.dirs[d].items {
+            if e.visible==0 { break }
+            if e.child!=0 { todo.push(e.child) }
+            else if !e.space {
+                let k=e.category.to_u64()
+                bytes[k]+=e.visible
+                files[k]+=1
+            }
+        }
+    }
+}
+
+fn map_parts(t:Tree,dir:u64,r:Rect,depth:u64,mode:u64) -> Vec<Part> {
+    let parts=Vec.new<Part>()
+    let side=if depth==0 {30i32} else if mode==2 {105} else {44}
+    let cutoff=t.dirs[dir].bytes.to_f64()*side.to_f64()*side.to_f64()/(r.w.to_f64()*r.h.to_f64())
+    let by_type=mode==3 && (depth>0 || t.dirs[dir].folders==0)
+    let tail=Part {bytes:0,kind:6}
+    let todo=Vec.new<u64>()
+    let mix=Vec.filled<u64>(6,0)
+    let counts=Vec.filled<u64>(6,0)
+    let single=0u64
+    let bundled=0u64
+    for i in 0..t.dirs[dir].items.len() {
+        let e=t.dirs[dir].items[i]
+        if e.visible==0 { break }
+        if e.space || (!by_type && e.visible.to_f64()>=cutoff) {
+            parts.push(Part {index:i,bytes:e.visible})
+            continue
+        }
+        bundled+=1
+        single=i
+        tail.bytes+=e.visible
+        if e.child!=0 {
+            tail.files+=t.dirs[e.child].files
+            if mode!=2 { todo.push(e.child) }
+        } else {
+            tail.files+=1
+            let k=e.category.to_u64()
+            mix[k]+=e.visible
+            counts[k]+=1
+        }
+    }
+    if bundled==1 && !by_type { parts.push(Part {index:single,bytes:tail.bytes}) }
+    else if bundled>0 {
+        if mode!=2 { add_types(t,mut todo,mut mix,mut counts) }
+        if by_type || (mode==3 && parts.is_empty()) {
+            for k in 0..6u64 {
+                if mix[k]>0 { parts.push(Part {bytes:mix[k],kind:k,files:counts[k]}) }
+            }
+        } else {
+            if mode!=2 { tail.mix=move mix }
+            parts.push(move tail)
+        }
+    }
+    parts.sort_by { a,b => b.bytes.cmp(a.bytes) }
+    parts
+}
+
+fn expand_group(mode:u64,depth:u64,r:Rect,parent:Rect) -> bool {
+    let area=r.w.to_u64()*r.h.to_u64()
+    if mode==3 { return depth==0 }
+    if mode==1 { return area>=3200 }
+    let wrapper=area*100>=parent.w.to_u64()*parent.h.to_u64()*95
+    area>=72000 && (depth==0 || wrapper || area>=235000)
+}
+
+fn branch_tint(family:u64,ordinal:u64) -> u32 {
+    let colors=[0x75cfbau32,0x96c1f3,0xadafee,0x90cbd4,0xcab6e6,0xedc28f,0x9ed0ae]
+    let base=colors[family%colors.len()]
+    let light=((0xffffff-base)&0xfcfcfc)>>2
+    base+light*(ordinal%3).to_u32()
+}
+
+fn draw_bucket(a:App,tile:Tile,types:Vec<Group>,focus:i32) needs {Win} {
+    let part=a.chart.buckets[tile.bucket-1]
+    let r=tile.rect
+    let x=22+r.x
+    let y=136+r.y
+    if focus>=500 && focus<506 {
+        let k=(focus-500).to_u64()
+        if part.kind==k || (!part.mix.is_empty() && part.mix[k]>0) { Win.outline(x,y,r.w,r.h,0xffffff) }
+    }
+    if !label_room(r) { return }
+    let bottom=file_label_y(r,a.captions)
+    if bottom<0 { return }
+    let big=r.w>=250 && r.h>=155
+    let pad=if big {16} else if r.w>=120 {10} else {4}
+    let w=r.w-2*pad
+    let ink=tile_ink(a.chart.pixels[(bottom-24).to_u64()*a.chart.width.to_u64()+(r.x+pad+20).to_u64()])|0x1000000
+    let count=file_count(part.files,a.ru)
+    let title=if part.kind<6 {types[part.kind].title.clone()} else {count.clone()}
+    let size=compact_size(part.bytes,a.ru)
+    let both="$size    $count"
+    let detail_font=if r.w>=180 {0} else {3}
+    let detail=if part.kind<6 && text_width(both,detail_font)<=w-5 {both.clone()} else {size.clone()}
+    let base=136+bottom
+    let mixed=false
+    for value in part.mix { if value>0 && value<part.bytes { mixed=true } }
+    if mixed && r.h>=120 && r.w>=120 && a.opts.colors {
+        let used=0u64
+        let start=0i32
+        Win.box(x+pad-1,base-7,w+2,8,0x1ffffff)
+        for k in 0..6u64 {
+            used+=part.mix[k]
+            let end=std.f64.round(w.to_f64()*used.to_f64()/part.bytes.to_f64()).to_i32()
+            if end>start { Win.box(x+pad+start,base-6,end-start,6,group_color(a,types,k)|0x1000000) }
+            start=end
+        }
+        base-=14
+    }
+    let font=if big {fit_font(title,w)} else if text_width(title,1)<=w {1} else {3}
+    if part.kind<6 || text_width(title,font)<=w {
+        label(x+pad,base-(if font==2 {54} else {41}),w,if font==2 {32} else {22},title,ink,48+font)
+    }
+    label(x+pad,base-19,w,19,detail,ink,32+detail_font)
+}
+
+fn group_pointer(mut a:App,tile:Tile,event:i32) -> bool needs {Win} {
+    let ru=a.ru
+    let part=a.chart.buckets[tile.bucket-1]
+    let typed=part.kind<6
+    let here=tile.dir==a.current
+    if event==11 {
+        if here { reset_view(mut a) } else { visit(mut a,tile.dir) }
+        if typed {
+            a.opts.mask=1u64<<part.kind
+            apply(mut a.tree,a.query,a.opts)
+        }
+        if typed || here { a.opts.grouping=0 }
+        return true
+    }
+    if event==2 { a.pin = .None }
+    let count=file_count(part.files,ru)
+    let title=if typed {groups(ru,a.opts.soft)[part.kind].title.clone()} else {count.clone()}
+    let size=human(part.bytes,ru)
+    let share=short_share(part.bytes,a.tree.dirs[a.current].bytes,ru)
+    let detail=if typed {"$size    $share    $count"} else {"$size    $share"}
+    let help=if typed {tr(ru,"Double-click to filter by type","Двойной щелчок для отбора по типу")}
+        else if here {tr(ru,"Double-click to ungroup","Двойной щелчок для отключения группировки")}
+        else {tr(ru,"Double-click to open folder","Двойной щелчок для перехода в папку")}
+    let path=a.tree.dirs[tile.dir].path
+    let r=tile.rect
+    Win.mark(0)
+    Win.path(0,0,0,0,a.opts.dir_rgb,a.opts.file_rgb)
+    Win.hover(r.x,r.y,r.w,r.h,wide("$help    $title    $detail    $path"))
+    Win.tip(wide(title),wide(detail),wide(path),0)
+    false
+}

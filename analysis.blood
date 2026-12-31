@@ -29,16 +29,43 @@ fn row_path(t: Tree, r: Row, ru: bool) -> str {
     join(t.dirs[r.dir].path, t.dirs[r.dir].items[r.index].name)
 }
 
-fn children(t: Tree, root: u64, expanded: Set<u64>, depth: u64, mut rows: Vec<Row>) {
-    for k in 0..t.dirs[root].items.len() {
-        let size = t.dirs[root].items[k].visible
-        if size == 0 { break }
-        let child = t.dirs[root].items[k].child
-        rows.push(Row { dir: root, index: k, depth, score: size })
-        if child != 0 && expanded.contains(child) && depth < 128 {
-            children(t,child,expanded,depth + 1,mut rows)
+priv fn children(t:Tree, root:u64, expanded:Set<u64>, depth:u64, mut rows:Vec<Row>, hidden:bool, key:u64, asc:bool) {
+    let indices=Vec.new<u64>()
+    let count=t.dirs[root].items.len()
+    if key<=1 {
+        for i in 0..count { indices.push(i) }
+        indices.sort_by { i,j =>
+            if asc { order(t.dirs[root].items[i],t.dirs[root].items[j],key) }
+            else { order(t.dirs[root].items[j],t.dirs[root].items[i],key) }
         }
     }
+    for i in 0..count {
+        let k=if key<=1 { indices[i] } else { i }
+        let size = t.dirs[root].items[k].visible
+        let child = t.dirs[root].items[k].child
+        if size==0 && !t.dirs[root].items[k].counted {
+            if child==0 || t.dirs[child].files==0 || (!hidden && (t.dirs[root].items[k].attrs & 2)!=0) { continue }
+        }
+        rows.push(Row { dir:root,index:k,depth,score:size })
+        if child!=0 && expanded.contains(child) && depth<128 {
+            children(t,child,expanded,depth+1,mut rows,hidden,key,asc)
+        }
+    }
+}
+
+fn list_key(a:App) -> u64 { if a.list_sort<2 {a.list_sort} else {a.opts.sort} }
+fn list_ascending(a:App) -> bool { if a.list_sort<2 {a.list_asc} else {a.opts.ascending} }
+
+fn sort_rows(mut a:App,key:u64) {
+    a.list_asc=if key==list_key(a) { !list_ascending(a) } else { key==1 }
+    a.list_sort=key
+    a.scroll=0
+    rebuild_rows(mut a)
+}
+
+fn rebuild_rows(mut a:App) {
+    a.list=[]
+    children(a.tree,a.current,a.expanded,0,mut a.list,a.opts.hidden,a.list_sort,a.list_asc)
 }
 
 fn branch(t: Tree, root: u64) -> Vec<u64> {
@@ -54,17 +81,34 @@ fn branch(t: Tree, root: u64) -> Vec<u64> {
     ids
 }
 
-fn legend_totals(t: Tree, root: u64) -> Vec<u64> {
-    let amounts = Vec.filled<u64>(6,0)
-    let ids: Vec<u64> = [root]
-    let n = 0u64
-    while n < ids.len() {
-        for e in t.dirs[ids[n]].items {
-            if e.visible == 0 { break }
-            if e.child > 0 { ids.push(e.child) }
-            else if !e.space { amounts[e.category.to_u64()] += e.visible }
+// Compute the dominant type per top-level folder in the same pass as the legend.
+fn legend_totals(t:Tree, root:u64, mut dominant:Map<u64,u64>) -> Vec<u64> {
+    let amounts=Vec.filled<u64>(6,0)
+    let subtotal=Vec.filled<u64>(6,0)
+    let todo=Vec.new<u64>()
+    for item in t.dirs[root].items {
+        if item.visible==0 { break }
+        if item.space { continue }
+        if item.child==0 {
+            amounts[item.category.to_u64()]+=item.visible
+            continue
         }
-        n += 1
+        todo.push(item.child)
+        while !todo.is_empty() {
+            let d=todo.pop() ?? 0
+            for e in t.dirs[d].items {
+                if e.visible==0 { break }
+                if e.child>0 { todo.push(e.child) }
+                else if !e.space { subtotal[e.category.to_u64()]+=e.visible }
+            }
+        }
+        let best=0u64
+        for i in 0..6u64 {
+            amounts[i]+=subtotal[i]
+            if subtotal[i]>subtotal[best] { best=i }
+        }
+        dominant.insert(item.child,best)
+        for i in 0..6u64 { subtotal[i]=0 }
     }
     amounts
 }

@@ -2,6 +2,7 @@
 #include <gtk/gtk.h>
 #include <sys/inotify.h>
 #include "posix.h"
+#include "icon.h"
 
 static int russian;
 int tw_language(int mode){
@@ -11,6 +12,12 @@ int tw_language(int mode){
     return russian;
 }
 static GtkWidget *window,*canvas,*search;
+static int fullscreen;
+int tw_fullscreen(int on){
+    if(on)gtk_window_fullscreen(GTK_WINDOW(window));
+    else gtk_window_unfullscreen(GTK_WINDOW(window));
+    return fullscreen=on;
+}
 static cairo_surface_t *frame;
 static cairo_t *dc;
 static int watch_fd=-1;
@@ -29,11 +36,31 @@ static int output(const char *text,U *out,size_t cap){
     if(!s || (size_t)n>=cap){g_free(s);return 0;}
     memcpy(out,s,n*2);g_free(s);return (int)n;
 }
+int tw_drives(U *out,size_t cap){
+    size_t n=add_mount(out,cap,0,"/");
+    GVolumeMonitor *monitor=g_volume_monitor_get();
+    GList *mounts=g_volume_monitor_get_mounts(monitor);
+    for(GList *it=mounts;it;it=it->next){
+        GMount *mount=it->data;
+        if(g_mount_is_shadowed(mount)) continue;
+        GFile *root=g_mount_get_root(mount);
+        char *path=g_file_get_path(root);
+        if(path && strcmp(path,"/")) n=add_mount(out,cap,n,path);
+        g_free(path);
+        g_object_unref(root);
+    }
+    g_list_free_full(mounts,g_object_unref);
+    g_object_unref(monitor);
+    return (int)n;
+}
 static void step(void){while(gtk_events_pending())gtk_main_iteration_do(FALSE);}
 static void title(uint64_t files,uint64_t bytes){
     char text[160];
     snprintf(text,sizeof text,(russian ? "Tilewood      %llu файлов      %llu МиБ      Esc" : "Tilewood      Files: %llu      %llu MiB      Esc"),(unsigned long long)files,(unsigned long long)(bytes>>20));
+    if(busy!=1 && !progress_total)strcpy(text,"Tilewood");
+    if(progress_total)snprintf(text,sizeof text,"Tilewood      %d%%      Esc",read_bar(1,0,processed,progress_total).percent);
     gtk_window_set_title(GTK_WINDOW(window),busy?text:"Tilewood");
+    gtk_widget_queue_draw_area(canvas,0,height-39,width,39);
     gtk_widget_set_sensitive(search,!busy);
 }
 static void color(cairo_t *c,unsigned rgb){
@@ -44,8 +71,7 @@ static void box(cairo_t *c,int x,int y,int w,int h,unsigned rgb,int border){
     cairo_rectangle(c,x,y,w,h);
     if(border){cairo_set_line_width(c,2);cairo_stroke(c);}else cairo_fill(c);
 }
-static void label(cairo_t *c,int x,int y,int w,int h,const char *text,unsigned rgb,int style){
-    if(w<=0||h<=0||!text)return;
+static PangoLayout *text_layout(cairo_t *c,const char *text,int style){
     PangoLayout *layout=pango_cairo_create_layout(c);
     PangoFontDescription *font=pango_font_description_from_string((style&3)?"Sans Semi-Bold":"Sans");
     int size[]={14,15,22,12};
@@ -53,13 +79,45 @@ static void label(cairo_t *c,int x,int y,int w,int h,const char *text,unsigned r
     pango_layout_set_font_description(layout,font);
     pango_layout_set_single_paragraph_mode(layout,TRUE);
     pango_layout_set_text(layout,text,-1);
+    pango_font_description_free(font);
+    return layout;
+}
+void tw_scope(const U *s){
+    char *v=utf8(s);
+    if(g_strcmp0(v,gtk_entry_get_placeholder_text(GTK_ENTRY(search))))
+        gtk_entry_set_placeholder_text(GTK_ENTRY(search),v);
+    free(v);
+}
+void tw_stroke(int x,int y,const int *p,size_t n,unsigned rgb){
+    cairo_save(dc);
+    color(dc,surface(rgb));cairo_set_line_width(dc,1.35);
+    int move=1;
+    for(size_t i=0;i+1<n;i+=2){
+        if(p[i]<0){move=1;continue;}
+        if(move)cairo_move_to(dc,x+p[i],y+p[i+1]);
+        else cairo_line_to(dc,x+p[i],y+p[i+1]);
+        move=0;
+    }
+    cairo_stroke(dc);cairo_restore(dc);
+}
+int tw_measure(const U *s,int style){
+    char *text=utf8(s);
+    PangoLayout *layout=text_layout(dc,text,style);
+    int width;
+    pango_layout_get_pixel_size(layout,&width,NULL);
+    g_object_unref(layout);free(text);
+    return width;
+}
+static void label(cairo_t *c,int x,int y,int w,int h,const char *text,unsigned rgb,int style){
+    if(w<=0||h<=0||!text)return;
+    PangoLayout *layout=text_layout(c,text,style);
     pango_layout_set_width(layout,w*PANGO_SCALE);
     pango_layout_set_ellipsize(layout,style&16?PANGO_ELLIPSIZE_MIDDLE:PANGO_ELLIPSIZE_END);
     pango_layout_set_alignment(layout,style&8?PANGO_ALIGN_CENTER:style&4?PANGO_ALIGN_RIGHT:PANGO_ALIGN_LEFT);
     int height;
     pango_layout_get_pixel_size(layout,NULL,&height);
     color(c,rgb);cairo_move_to(c,x,y+(h-height)/2);pango_cairo_show_layout(c,layout);
-    pango_font_description_free(font);g_object_unref(layout);
+    g_object_unref(layout);
 }
 static void ring(cairo_t *c,Hit r,unsigned rgb){
     if(r.w>0 && r.h>0)box(c,r.x+1,r.y+1,r.w-2,r.h-2,rgb,1);
@@ -69,8 +127,19 @@ static gboolean draw(GtkWidget *w,cairo_t *c,gpointer data){
     cairo_set_source_surface(c,frame,0,0);cairo_paint(c);
     for(int i=0;i<nhits;i++)if(selected(hits[i].id))ring(c,hits[i],surface(0x8be9d4));
     for(int i=0;i<npath;i++)ring(c,ancestors[i],dir_color);
-    ring(c,outline,file_color);
-    if(status)label(c,22,height-39,width-44,39,status,surface(0xe9f5ff),16);
+    ring(c,tile_outline,file_color);
+    if(busy || (status && *status))box(c,0,height-39,width-(busy?0:status_inset),39,surface(0x151f2f),0);
+    if(status)label(c,22,height-38,width-44-(busy?210:status_inset),38,status,surface(0xe9f5ff),16);
+    if(busy){
+        ReadBar r=read_bar(width-44,tw_now()/10000,processed,progress_total);
+        box(c,22,height-39,width-44,5,surface(0x26354a),0);
+        box(c,22+r.x,height-39,r.span,5,surface(0x63e1c4),0);
+        char text[80];
+        if(r.percent>=0)snprintf(text,sizeof text,"%d%%",r.percent);
+        else if(busy!=1)text[0]=0;
+        else snprintf(text,sizeof text,russian?"Файлов  %llu":"Files  %llu",(unsigned long long)processed);
+        label(c,width-232,height-36,210,34,text,surface(0x8be9d4),5);
+    }
     return TRUE;
 }
 void tw_theme(int theme,int split){
@@ -79,6 +148,27 @@ void tw_theme(int theme,int split){
     g_object_get(gtk_settings_get_default(),"gtk-application-prefer-dark-theme",&dark,"gtk-theme-name",&name,NULL);
     light=theme==2 || (!theme && !dark && !(name && strstr(name,"dark")));
     g_free(name);
+}
+void tw_logo(int x,int y,int size){
+    GdkPixbuf *icon=gtk_window_get_icon(GTK_WINDOW(window));
+    if(!icon) return;
+    cairo_save(dc);
+    cairo_translate(dc,x,y);
+    double scale=(double)size/gdk_pixbuf_get_width(icon);
+    cairo_scale(dc,scale,scale);
+    gdk_cairo_set_source_pixbuf(dc,icon,0,0);
+    cairo_pattern_set_filter(cairo_get_source(dc),CAIRO_FILTER_BEST);
+    cairo_paint(dc);
+    cairo_restore(dc);
+}
+void tw_panel(int x,int y,int w,int h,int r,unsigned rgb){
+    color(dc,surface(rgb));
+    cairo_new_sub_path(dc);
+    cairo_arc(dc,x+w-r,y+r,r,-G_PI_2,0);
+    cairo_arc(dc,x+w-r,y+h-r,r,0,G_PI_2);
+    cairo_arc(dc,x+r,y+h-r,r,G_PI_2,G_PI);
+    cairo_arc(dc,x+r,y+r,r,G_PI,G_PI+G_PI_2);
+    cairo_close_path(dc);cairo_fill(dc);
 }
 void tw_box(int x,int y,int w,int h,unsigned rgb){box(dc,x,y,w,h,surface(rgb),0);}
 void tw_outline(int x,int y,int w,int h,unsigned rgb){box(dc,x,y,w,h,rgb,1);}
@@ -108,8 +198,17 @@ int tw_png(const U *path,const uint32_t *p,size_t n,int w,int h){
     }
     cairo_surface_destroy(img);g_free(tmp);free(s);return ok;
 }
+void tw_tip(const U *name,const U *detail,const U *path,int system_file){
+    char *a=utf8(name),*b=utf8(detail),*c=utf8(path);
+    gchar *s=g_strjoin("\n",a,b,c,NULL);
+    gchar *old=gtk_widget_get_tooltip_text(canvas);
+    if(g_strcmp0(old,s))gtk_widget_set_tooltip_text(canvas,s);
+    g_free(old);
+    g_free(s);free(a);free(b);free(c);
+}
 void tw_hover(int x,int y,int w,int h,const U *s){
-    outline=(Hit){0,x,y,w,h};npath=0;
+    if(!w || !h)gtk_widget_set_tooltip_text(canvas,NULL);
+    tile_outline=(Hit){0,x,y,w,h};npath=0;
     free(status);status=utf8(s);gtk_widget_queue_draw(canvas);
 }
 void tw_size(int w,int h){
@@ -118,6 +217,7 @@ void tw_size(int w,int h){
 void tw_begin(int *w,int *h){
     width=MAX(800,gtk_widget_get_allocated_width(canvas));
     height=MAX(500,gtk_widget_get_allocated_height(canvas));
+    gtk_widget_set_tooltip_text(canvas,NULL);
     start_frame(w,h);
     if(frame){cairo_destroy(dc);cairo_surface_destroy(frame);}
     frame=cairo_image_surface_create(CAIRO_FORMAT_RGB24,width,height);dc=cairo_create(frame);
@@ -131,17 +231,22 @@ static gboolean key(GtkWidget *widget,GdkEventKey *e,gpointer data){
     ctrl=!!(e->state&GDK_CONTROL_MASK);
     if(k==GDK_KEY_Escape){
         if(busy)cancelled=1;
+        else if(fullscreen)record_event(130);
         else if(typing){gtk_entry_set_text(GTK_ENTRY(search),"");gtk_widget_grab_focus(canvas);}
         else record_event(8);
         return TRUE;
     }
-    if(busy)return TRUE;
+    if(busy){
+        if(k==GDK_KEY_BackSpace || k==GDK_KEY_Home)record_event(k==GDK_KEY_Home?12:8);
+        return TRUE;
+    }
     int id=0;
     if(ctrl){
         if(k==GDK_KEY_f){gtk_widget_grab_focus(search);gtk_editable_select_region(GTK_EDITABLE(search),0,-1);return TRUE;}
         if(k==GDK_KEY_Tab)id=75;
         else if(!typing || k!=GDK_KEY_c)id=shortcut(k);
     }else if(e->state&GDK_MOD1_MASK)id=k==GDK_KEY_Left?101:k==GDK_KEY_Right?102:0;
+    else if(k==GDK_KEY_F11)id=130;
     else if(k>=GDK_KEY_F3 && k<=GDK_KEY_F5)id=k==GDK_KEY_F3?16:k==GDK_KEY_F4?17:10;
     else if(k==GDK_KEY_Return && typing){gtk_widget_grab_focus(canvas);id=7;}
     else if(!typing){
@@ -171,6 +276,10 @@ static gboolean button(GtkWidget *w,GdkEventButton *e,gpointer data){
     pointer(e->x,e->y,e->type==GDK_BUTTON_RELEASE?0:e->button==3?3:e->type==GDK_2BUTTON_PRESS?11:2,!!(e->state&GDK_CONTROL_MASK));
     return TRUE;
 }
+static gboolean leave_canvas(GtkWidget *w,GdkEventCrossing *e,gpointer data){
+    if(!busy){hover=0;record_event(73);}
+    return FALSE;
+}
 static gboolean motion(GtkWidget *w,GdkEventMotion *e,gpointer data){
     pointer(e->x,e->y,4,!!(e->state&GDK_CONTROL_MASK));return TRUE;
 }
@@ -198,6 +307,10 @@ int tw_init(void){
     if(!gtk_init_check(NULL,NULL))return 0;
     owner=pthread_self();
     window=gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    GInputStream *stream=g_memory_input_stream_new_from_data(icon_png,sizeof icon_png,NULL);
+    GdkPixbuf *icon=gdk_pixbuf_new_from_stream(stream,NULL,NULL);
+    g_object_unref(stream);
+    if(icon){gtk_window_set_icon(GTK_WINDOW(window),icon);g_object_unref(icon);}
     gtk_window_set_title(GTK_WINDOW(window),"Tilewood");
     gtk_window_set_default_size(GTK_WINDOW(window),width,height);
     GtkWidget *overlay=gtk_overlay_new();
@@ -214,9 +327,10 @@ int tw_init(void){
     gtk_entry_set_width_chars(GTK_ENTRY(search),13);
     gtk_widget_set_size_request(search,200,34);
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay),search);
-    gtk_widget_add_events(canvas,GDK_BUTTON_PRESS_MASK|GDK_BUTTON_RELEASE_MASK|GDK_POINTER_MOTION_MASK|GDK_SCROLL_MASK);
+    gtk_widget_add_events(canvas,GDK_BUTTON_PRESS_MASK|GDK_BUTTON_RELEASE_MASK|GDK_POINTER_MOTION_MASK|GDK_LEAVE_NOTIFY_MASK|GDK_SCROLL_MASK);
 #define CONNECT(w,s,f) g_signal_connect(w,s,G_CALLBACK(f),NULL)
     CONNECT(canvas,"draw",draw);CONNECT(canvas,"size-allocate",resize);
+    CONNECT(canvas,"leave-notify-event",leave_canvas);
     CONNECT(canvas,"motion-notify-event",motion);CONNECT(canvas,"button-press-event",button);
     CONNECT(canvas,"button-release-event",button);CONNECT(canvas,"scroll-event",wheel);
     CONNECT(search,"changed",query_changed);CONNECT(window,"key-press-event",key);
@@ -370,7 +484,11 @@ int tw_menu(const U *lines,int x,int y){
 }
 int tw_form(const U *heading,const U *spec,int mode,U *out,size_t cap){
     char *head=utf8(heading),*text=utf8(spec),*state=NULL;
-    GtkWidget *d=gtk_dialog_new_with_buttons(head,GTK_WINDOW(window),GTK_DIALOG_MODAL,(russian ? "Отмена" : "Cancel"),GTK_RESPONSE_CANCEL,(russian ? "Применить" : "Apply"),GTK_RESPONSE_OK,NULL);
+    int viewer=mode==3;
+    if(viewer)mode=1;
+    GtkWidget *d=gtk_dialog_new_with_buttons(head,GTK_WINDOW(window),GTK_DIALOG_MODAL,
+        viewer ? (russian ? "Закрыть" : "Close") : (russian ? "Отмена" : "Cancel"),GTK_RESPONSE_CANCEL,NULL);
+    if(!viewer)gtk_dialog_add_button(GTK_DIALOG(d),russian ? "Применить" : "Apply",GTK_RESPONSE_OK);
     GtkWidget *grid=gtk_grid_new(),*inputs[16];
     gtk_grid_set_row_spacing(GTK_GRID(grid),6);gtk_grid_set_column_spacing(GTK_GRID(grid),14);
     gtk_container_set_border_width(GTK_CONTAINER(grid),14);
@@ -388,6 +506,10 @@ int tw_form(const U *heading,const U *spec,int mode,U *out,size_t cap){
         GtkWidget *field,*wrap=NULL;
         if(mode==1){
             field=gtk_text_view_new();
+            if(viewer){
+                gtk_text_view_set_editable(GTK_TEXT_VIEW(field),FALSE);
+                gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(field),GTK_WRAP_WORD_CHAR);
+            }
             gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(field)),val,-1);
             wrap=gtk_scrolled_window_new(NULL,NULL);gtk_container_add(GTK_CONTAINER(wrap),field);
             gtk_widget_set_size_request(wrap,550,320);

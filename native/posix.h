@@ -1,6 +1,7 @@
 // Both desktop ports use the same C ABI, timestamps and selection model as Win32.
 #include <stdatomic.h>
 #include <stdint.h>
+#include "../readbar.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -20,6 +21,15 @@
 typedef uint16_t U;
 static char *utf8(const U *s); // malloc-owned
 static int output(const char *s,U *out,size_t n);
+// Same type/length/path records as Win32. Only probe capacity on the local root.
+static size_t add_mount(U *out,size_t cap,size_t pos,const char *path){
+    if(!path || path[0]!='/' || pos+3>cap) return pos;
+    int n=output(path,out+pos+2,cap-pos-2);
+    if(n<=0 || n>UINT16_MAX) return pos;
+    out[pos]=!strcmp(path,"/") ? 3 : 0;
+    out[pos+1]=(U)n;
+    return pos+2+n;
+}
 static void step(void);
 static void title(uint64_t files,uint64_t bytes);
 
@@ -87,13 +97,13 @@ int tw_next(uintptr_t h,char *name,size_t cap,uint64_t *size,int *kind,uint64_t 
     } while(!strcmp(e->d_name,".") || !strcmp(e->d_name,".."));
     struct stat st;
     size_t len=strlen(e->d_name);
+    if(len<=cap)memcpy(name,e->d_name,len);
 #ifdef STATX_BTIME
     // A single metadata request gets all timestamps on filesystems with birth time.
     struct statx sx;
     if(len<=cap && count>=3 && !statx(dirfd(c->dir),e->d_name,AT_SYMLINK_NOFOLLOW,STATX_BASIC_STATS|STATX_BTIME,&sx)){
         if((!S_ISREG(sx.stx_mode) && !S_ISDIR(sx.stx_mode)) ||
-           makedev(sx.stx_dev_major,sx.stx_dev_minor)!=c->device){*kind=1024;return 1;}
-        memcpy(name,e->d_name,len);
+           makedev(sx.stx_dev_major,sx.stx_dev_minor)!=c->device){*kind=1024;return (int)len;}
         *kind=(S_ISDIR(sx.stx_mode)?16:0)|(name[0]=='.'?2:0);
         *size=S_ISDIR(sx.stx_mode)?0:sx.stx_size;
         dates[0]=sx.stx_mask&STATX_BTIME?stamp((struct timespec){sx.stx_btime.tv_sec,sx.stx_btime.tv_nsec}):0;
@@ -102,12 +112,15 @@ int tw_next(uintptr_t h,char *name,size_t cap,uint64_t *size,int *kind,uint64_t 
         return (int)len;
     }
 #endif
-    if(len>cap || count<3 || fstatat(dirfd(c->dir),e->d_name,&st,AT_SYMLINK_NOFOLLOW) ||
-       (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) || st.st_dev!=c->device){
-        *kind=1024;
-        return 1;
+    if(len>cap || count<3){errno=ENAMETOOLONG;return -1;}
+    if(fstatat(dirfd(c->dir),e->d_name,&st,AT_SYMLINK_NOFOLLOW)){
+        *kind=-errno;
+        return (int)len;
     }
-    memcpy(name,e->d_name,len);
+    if((!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) || st.st_dev!=c->device){
+        *kind=1024;
+        return (int)len;
+    }
     *kind=(S_ISDIR(st.st_mode)?16:0)|(name[0]=='.'?2:0);
     *size=S_ISDIR(st.st_mode)?0:(uint64_t)st.st_size;
 #ifdef __APPLE__
@@ -168,6 +181,32 @@ int tw_sample(const U *path,uint64_t size,uint64_t modified,uint64_t *result){
     close(fd); *result=hash; return 1;
 }
 static atomic_int cancelled;
+int tw_cancelled(void){return cancelled;}
+int tw_error(void){return errno;}
+int tw_readers(const U *path){
+#ifdef __linux__
+    char *s=utf8(path);
+    struct stat st;
+    int readers=0;
+    if(stat(s,&st)==0){
+        char file[128];
+        for(int i=0;i<2;i++){
+            snprintf(file,sizeof file,"/sys/dev/block/%u:%u/%squeue/rotational",
+                major(st.st_dev),minor(st.st_dev),i?"../":"");
+            FILE *f=fopen(file,"r");
+            if(f){readers=fgetc(f)=='1'?1:0;fclose(f);break;}
+        }
+    }
+    free(s);
+    return readers;
+#else
+    return 0;
+#endif
+}
+// POSIX uses the existing lstat-based accounting path.
+uintptr_t tw_metadata(const U *path){return 0;}
+int tw_meta_next(uintptr_t cursor,char *name,size_t cap,uint64_t *out,size_t count){return 0;}
+void tw_meta_end(uintptr_t cursor){}
 int tw_equal(const U *a,const U *b,uint64_t size,uint64_t ma,uint64_t mb){
     struct stat sa,sb;
     int x=opened(a,size,ma,&sa);
@@ -188,16 +227,18 @@ int tw_equal(const U *a,const U *b,uint64_t size,uint64_t ma,uint64_t mb){
 }
 
 typedef struct { int id,x,y,w,h; } Hit;
-static Hit hits[512],outline,ancestors[128];
-static int nhits,npath,mark,hover,focus,splitter,dragging;
+static Hit hits[512],tile_outline,ancestors[128];
+static int nhits,npath,mark,hover,focus,splitter,dragging,status_inset;
 static int width=1180,height=760,closed,busy,event,mx,my,ctrl,light;
 static char *status,*dropped;
 static unsigned dir_color=0xffd676,file_color=0xffffff;
 static pthread_t owner;
-static atomic_uint_fast64_t processed,amount;
+static atomic_uint_fast64_t processed,amount,progress_total;
+void tw_total(uint64_t total){progress_total=total;}
 static uint64_t last_title;
 static void record_event(int e){
     if(e==0){closed=1;cancelled=1;}
+    else if(busy==1)preview_action(e,mx,my);
     else if(!busy && (!event || event==4 || event==73 || event>=10000)) event=e;
 }
 static Hit hit_at(int x,int y){
@@ -208,10 +249,13 @@ static Hit hit_at(int x,int y){
     return (Hit){0};
 }
 static void pointer(int x,int y,int kind,int control){
-    if(busy) return;
+    if(busy){
+        if(busy==1 && kind==2){ Hit h=hit_at(x,y);preview_action(h.id?h.id:2,x,y); }
+        return;
+    }
     mx=x;my=y;ctrl=control;
     if(kind==0){ if(dragging){dragging=0;record_event(74);} return; }
-    if(kind==2 && abs(mx-splitter)<=6 && my>=136 && my<height-98){dragging=1;return;}
+    if(kind==2 && splitter<width-14 && abs(mx-splitter)<=6 && my>=136 && my<height-98){dragging=1;return;}
     if(dragging) return;
     Hit h=hit_at(x,y);
     if(kind==4){
@@ -221,6 +265,7 @@ static void pointer(int x,int y,int kind,int control){
     else record_event((kind==11?20000:kind==3?30000:0)+h.id);
 }
 void tw_hit(int id,int x,int y,int w,int h,const U *name){
+    if((id==122 || id==123) && width-x>status_inset)status_inset=width-x;
     if(nhits<512) hits[nhits++]=(Hit){id,x,y,w,h};
 }
 void tw_mark(int id){ mark=id; }
@@ -237,11 +282,13 @@ void tw_path(int x,int y,int w,int h,unsigned dc,unsigned fc){
     if(w>0 && h>0 && npath<128) ancestors[npath++]=(Hit){0,x,y,w,h};
 }
 static unsigned surface(unsigned c){
+    if(c&0x1000000) return c&0xffffff;
     if(!light) return c;
     switch(c){
         case 0x0e1521:return 0xf0f4f8;
         case 0x151f2f:case 0x0b1220:return 0xffffff;
         case 0x26354a:case 0x202d40:return 0xe3ebf3;
+        case 0xffb477:return 0xad400d;
         case 0x63e1c4:case 0x8be9d4:return 0x006858;
         case 0x0b2528:return 0xffffff;
         case 0xb6c9e0:case 0x99b1ce:case 0xb2c7dd:return 0x435974;
@@ -266,15 +313,18 @@ int tw_progress(uint64_t files,uint64_t bytes){
     if(busy && pthread_equal(owner,pthread_self()) && tw_now()>last_title+800000){step();progress_title();}
     return cancelled;
 }
-void tw_pump(void){step();progress_title();usleep(4000);}
+void tw_pump(void){
+    if(busy){step();progress_title();}
+    usleep(500);
+}
 void tw_wake(void){}
 void tw_busy(int value){
-    busy=value;cancelled=closed;processed=amount=0;last_title=0;
+    busy=value;preview_id=0;progress_total=0;cancelled=closed;processed=amount=0;last_title=0;
     title(0,0);
 }
 static void start_frame(int *w,int *h){
-    nhits=npath=0;
-    outline=(Hit){0};
+    nhits=npath=status_inset=0;
+    tile_outline=(Hit){0};
     free(status);status=NULL;
     *w=width;*h=height;
 }

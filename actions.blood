@@ -19,6 +19,8 @@ fn switch_tab(mut a: App, index:u64, close:bool) needs { Win } {
     a.tab = dest
     let page = a.tabs.remove(dest) ?? Page {}
     a.tree = move page.tree
+    a.drives = []
+    a.drive_page = 0
     a.current = page.current
     a.elapsed = page.elapsed
     a.past = move page.past
@@ -69,13 +71,14 @@ fn settings(mut a:App) needs { Win } {
     let ru = a.ru
     let watch_label = if std.os.target() is .Linux { tr(ru, "Watch root folder", "Следить за корнем") } else { tr(ru, "Watch for changes", "Обновлять при изменениях") }
     let spec = if ru {
-        "Оформление|Системное|Тёмное|Светлое\t${a.opts.theme}\nИстория снимков|Выключена|1 снимок|2 снимка|3 снимка|4 снимка|5 снимков|6 снимков|7 снимков|8 снимков|9 снимков|10 снимков\t${a.opts.keep}\n$watch_label|Нет|Да\t${flag(a.live>0)}\nБез изменений на карте|Скрыть|Показать\t${flag(a.opts.unchanged)}\nЯзык / Language|Системный|English|Русский\t${a.opts.language}"
+        "Оформление|Системное|Тёмное|Светлое\t${a.opts.theme}\nИстория снимков|Выключена|1 снимок|2 снимка|3 снимка|4 снимка|5 снимков|6 снимков|7 снимков|8 снимков|9 снимков|10 снимков\t${a.opts.keep}\n$watch_label|Нет|Да\t${flag(a.live>0)}\nБез изменений на карте|Скрыть|Показать\t${flag(a.opts.unchanged)}\nЯзык / Language|Системный|English|Русский\t${a.opts.language}\nСохранить паузу на 24 ч|Нет|Да\t${flag(a.opts.checkpoint)}"
     } else {
-        "Theme|System|Dark|Light\t${a.opts.theme}\nSnapshot history|Off|1 snapshot|2 snapshots|3 snapshots|4 snapshots|5 snapshots|6 snapshots|7 snapshots|8 snapshots|9 snapshots|10 snapshots\t${a.opts.keep}\n$watch_label|No|Yes\t${flag(a.live>0)}\nUnchanged files|Hide|Show\t${flag(a.opts.unchanged)}\nLanguage / Язык|System|English|Русский\t${a.opts.language}"
+        "Theme|System|Dark|Light\t${a.opts.theme}\nSnapshot history|Off|1 snapshot|2 snapshots|3 snapshots|4 snapshots|5 snapshots|6 snapshots|7 snapshots|8 snapshots|9 snapshots|10 snapshots\t${a.opts.keep}\n$watch_label|No|Yes\t${flag(a.live>0)}\nUnchanged files|Hide|Show\t${flag(a.opts.unchanged)}\nLanguage / Язык|System|English|Русский\t${a.opts.language}\nSave paused scan for 24 h|No|Yes\t${flag(a.opts.checkpoint)}"
     }
     if ask(tr(ru, "Settings", "Настройки"),spec,0) is .Some(s) {
         let fields = s.split("\n")
-        if fields.len()!=5 { return }
+        if fields.len()!=6 { return }
+        a.opts.checkpoint=fields[5]=="1"
         let language = number(fields[4])
         if language > 2 { return }
         a.opts.language = language
@@ -101,16 +104,16 @@ fn settings(mut a:App) needs { Win } {
     }
 }
 
-fn compare(mut a:App) needs { Win,std.sys.Fs } {
+fn compare(mut a:App) needs { Win,IO,std.sys.Fs,Progress,std.tasks.Tasks } {
     let ru = a.ru
     let menu = tr(ru, "Open XML…\nOpen TRE…", "Открыть XML…\nОткрыть TRE…")
     for i in 0..a.opts.keep { menu.push(if ru { "\nИстория #${i+1} с конца" } else { "\nHistory #${i+1} (newest first)" }) }
-    let id = Win.menu(wide(menu),203,130)
+    let id = Win.menu(wide(menu),176,130)
     if id==0 { return }
-    let old = if id>=3 { cached(a,(id-3).to_u64()) } else {
+    let old = if id>=3 { read_snapshot(a,"",(id-3).to_u64()) } else {
         let path = choose(if id==1 { "xml" } else { "tre" },false)
         if path.is_empty() { return }
-        parse_tree(read_data(path,536870912))
+        read_snapshot(a,path,0)
     }
     let .Some(tree) = move old else { info(tr(ru, "No snapshot available.", "Нет доступного снимка."))
         return
@@ -157,13 +160,17 @@ fn inspect_copies(mut a:App) needs { IO, Win, Progress, std.tasks.Tasks } {
     if a.tree.offline { info(tr(ru, "Open a live folder to check for duplicates.", "Для проверки откройте папку на диске."))
         return
     }
-    Win.busy(1)
+    Win.busy(3)
     defer Win.busy(0)
     Win.hover(0,0,0,0,wide(tr(ru, "Comparing file contents      Esc to cancel", "Сравниваю содержимое файлов      Esc для отмены")))
     let root = a.current
     let result = scope {
-        let task = fork { copies(a.tree,root,ru) }
-        while !task.is_finished() { Win.pump() }
+        let task = fork {
+            let found=copies(a.tree,root,ru)
+            Progress.wake()
+            found
+        }
+        while !task.is_finished() { Progress.pump() }
         task.join_ok()
     }
     if result.stopped { a.message = tr(ru, "Duplicate check canceled", "Проверка отменена")
@@ -176,18 +183,20 @@ fn inspect_copies(mut a:App) needs { IO, Win, Progress, std.tasks.Tasks } {
     } else {
         "Groups  ${result.sets}      Estimated savings  ${human(result.bytes, ru)}      Skipped  ${result.skipped}"
     }
+    a.copy_errors=move result.errors
+    a.copy_skipped=result.skipped
     a.list = move result.rows
 }
 
-fn metric(mut a:App) needs { Win, IO, Progress } {
+fn metric(mut a:App) needs { Win, IO, Progress, std.tasks.Tasks } {
     let ru = a.ru
-    let id = Win.menu(wide(tr(ru, "Logical size\nSize on disk\nSize on disk (count hard links once)", "Логический размер\nВыделено на диске\nНа диске без повторных жёстких ссылок")),412,130)
+    let id = Win.menu(wide(tr(ru, "Logical size\nSize on disk\nSize on disk (count hard links once)", "Логический размер\nВыделено на диске\nНа диске без повторных жёстких ссылок")),a.width-299,130)
     if id==0 { return }
     if id>1 && a.tree.offline { info(tr(ru, "Open a live folder to measure disk usage.", "Для измерения откройте папку на диске."))
         return
     }
     if id>1 && a.tree.metric==0 {
-        Win.busy(1)
+        Win.busy(2)
         Win.hover(0,0,0,0,wide(tr(ru, "Measuring disk usage      Esc to cancel", "Измеряю выделенное место      Esc для отмены")))
         let done = measure(mut a.tree)
         Win.busy(0)
@@ -214,34 +223,88 @@ fn refresh(mut a: App, local:bool) needs { Win, Disk, Progress, IO, std.tasks.Ta
         let path = if n>0 { join(base,decoded(buf,n)) } else { base.clone() }
         let d = locate(a.tree,path)
         if n>=0 && a.tree.dirs[d].path==path {
-            let batch = read_dir(path)
-            let ids = Map.new<str,u64>()
-            for e in a.tree.dirs[d].items { if e.child>0 { ids.insert(e.name.clone(),e.child) } }
-            let valid = !batch.failed && batch.skipped==0
-            for e in mut batch.items {
-                if (e.attrs&16)!=0 {
-                    e.child = ids.remove(e.name) ?? 0
-                    if e.child==0 { valid=false }
-                }
-            }
-            if valid && ids.len()==0 {
-                a.tree.dirs[d].items = move batch.items
-                let free = 0u64
-                a.tree.capacity = Win.capacity(wide(base),mut free)
-                if base.len()==3 && base.byte(1)==58 {
-                    for e in mut a.tree.dirs[0].items { if e.space { e.size=free } }
-                    if d==0 { a.tree.dirs[0].items.push(Entry {name:"",size:free,space:true}) }
-                }
-                a.tree.metric=0
-                a.tree.captured=IO.now()
-                reset_view(mut a)
-                apply(mut a.tree,a.query,a.opts)
-                a.message=if ru { "Обновлена папка     $path" } else { "Folder updated     $path" }
+            if reread(mut a,d) { return }
+            if d>0 {
+                load_mode(mut a,path,false,false,d)
+                a.current=locate(a.tree,old)
                 return
             }
         }
+    } else if a.current>0 && Win.ctrl()==0 {
+        let branch=a.current
+        load_mode(mut a,old,false,false,branch)
+        return
     }
     load(mut a,base,false)
     if a.message.is_empty() { a.current=locate(a.tree,old) }
     if watching && a.live<=0 { a.live=Win.watch(wide(base)) }
+}
+
+
+fn reread(mut a:App,d:u64) -> bool needs {Win,Disk,Progress,IO,std.tasks.Tasks} {
+    let ru=a.ru
+    let base=a.tree.dirs[0].path.clone()
+    let path=a.tree.dirs[d].path.clone()
+    Win.busy(4)
+    Win.hover(0,0,0,0,wide(tr(ru,"Updating folder","Обновление папки")))
+    let batch=scope {
+        let task=fork {
+            let b=read_dir(path)
+            Progress.wake()
+            b
+        }
+        while !task.is_finished() { Progress.pump() }
+        task.join_ok()
+    }
+    let cancelled=Progress.cancelled()!=0
+    Win.busy(0)
+    if cancelled {
+        a.message=tr(ru,"Refresh canceled. Press F5 to retry.","Обновление отменено. Нажмите F5, чтобы повторить.")
+        return true
+    }
+    let ids = Map.new<str,u64>()
+    for e in a.tree.dirs[d].items { if e.child>0 { ids.insert(e.name.clone(),e.child) } }
+    let valid = !batch.failed && batch.skipped==0
+    for e in mut batch.items {
+        if (e.attrs&16)!=0 {
+            e.child = ids.remove(e.name) ?? 0
+            if e.child==0 { valid=false }
+        }
+    }
+    if valid && ids.len()==0 {
+        a.tree.skipped-=a.tree.dirs[d].skipped
+        a.tree.dirs[d].skipped=0
+        a.tree.dirs[d].issues=[]
+        a.tree.unknown=0
+        a.tree.missing=[]
+        a.tree.dirs[d].items = move batch.items
+        let free = 0u64
+        a.tree.capacity = Win.capacity(wide(base),mut free)
+        if base.len()==3 && base.byte(1)==58 {
+            for e in mut a.tree.dirs[0].items { if e.space { e.size=free } }
+            if d==0 { a.tree.dirs[0].items.push(Entry {name:"",size:free,space:true}) }
+        }
+        a.tree.metric=0
+        a.tree.captured=IO.now()
+        reset_view(mut a)
+        apply(mut a.tree,a.query,a.opts)
+        a.message=if ru { "Обновлена папка     $path" } else { "Folder updated     $path" }
+        return true
+    }
+    false
+}
+
+fn after_delete(mut a:App,d:u64) needs {Win,Disk,Progress,IO,std.tasks.Tasks,std.sys.Fs} {
+    let old=a.tree.dirs[a.current].path.clone()
+    let path=a.tree.dirs[d].path.clone()
+    let watching=a.live>0
+    a.tree.metric=0
+    a.tree.unknown=0
+    a.tree.missing=[]
+    apply(mut a.tree,a.query,a.opts)
+    if !reread(mut a,d) {
+        load_mode(mut a,path,false,false,d)
+        a.current=locate(a.tree,old)
+        if d==0 && watching && a.live<=0 { a.live=Win.watch(wide(path)) }
+    }
 }

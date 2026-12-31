@@ -7,15 +7,10 @@ root=$PWD
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/native" "$work/dist"
-cp ./*.blood "$work/"
+cp ./*.blood readbar.h "$work/"
 cp native/{posix.h,fixture.py} "$work/native/"
-tool=$(dirname "$(command -v blood)")
-if [ ! -f "$tool/LICENSE" ]; then tool=$(cd "$tool/.." && pwd); fi
-mkdir "$work/dist/docs"
-cp docs/compare.png "$work/dist/docs/"
-cp LICENSE README.md README.ru.md preview.png "$tool"/{UNICODE-LICENSE.txt,THIRD-PARTY-NOTICES.md} "$work/dist/"
-cp "$tool/LICENSE" "$work/dist/BLOOD-LICENSE.txt"
 cd "$work"
+python3 "$root/native/icon.py"
 case "$(uname -s)" in
   Darwin)
     target=macos-arm64
@@ -39,14 +34,17 @@ blood test --release
 blood build --release -o Tilewood
 if [ "$target" = macos-arm64 ]; then
     app=dist/Tilewood.app/Contents
-    mkdir -p "$app/MacOS"
+    mkdir -p "$app/MacOS" "$app/Resources"
+    cp Tilewood.icns "$app/Resources/"
     cp "$root/native/Info.plist" "$app/"
     cp Tilewood "$app/MacOS/"
     codesign --force --sign - dist/Tilewood.app
     codesign --verify --strict dist/Tilewood.app
+    entry=Tilewood.app
     python3 native/fixture.py "$app/MacOS/Tilewood"
 else
+    entry=Tilewood
     cp Tilewood dist/
     xvfb-run -a python3 native/fixture.py dist/Tilewood
 fi
-COPYFILE_DISABLE=1 tar -czf "$root/Tilewood-1.2.1-$target.tar.gz" -C dist .
+COPYFILE_DISABLE=1 tar -czf "$root/Tilewood-1.3.8-$target.tar.gz" -C dist "$entry"

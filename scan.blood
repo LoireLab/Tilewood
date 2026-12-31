@@ -1,12 +1,17 @@
 namespace tilewood
 
 shareable extern service Disk {
+    fn error() -> i32 = "tw_error"
     fn start(path: [u8]) -> u64 = "tw_start"
     fn next(handle: u64, mut name: [u8], mut size: u64, mut kind: i32, mut dates: [u64]) -> i32 = "tw_next"
     fn close(handle: u64) = "tw_close"
 }
 
 shareable extern service Progress {
+    fn readers(@ptr path: [u16]) -> i32 = "tw_readers"
+    fn cancelled() -> i32 = "tw_cancelled"
+    fn total(count:u64) = "tw_total"
+    fn pump() = "tw_pump"
     fn wake() = "tw_wake"
     fn progress(files: u64, bytes: u64) -> i32 = "tw_progress"
 }
@@ -27,7 +32,15 @@ struct Entry {
     allocated: u64 = 0
 }
 
+struct Issue {
+    path: str
+    code: i32
+}
+
 struct Folder {
+    issues: Vec<Issue> = []
+    skipped: u64 = 0
+    complete: bool = false
     path: str
     parent: u64 = 0
     folders: u64 = 0
@@ -47,6 +60,7 @@ struct Tree {
     captured: u64 = 0
     metric: u64 = 0
     unknown: u64 = 0
+    missing: Vec<Issue> = []
 }
 
 fn join(base: str, name: str) -> str {
@@ -58,6 +72,7 @@ fn join(base: str, name: str) -> str {
 }
 
 struct Batch {
+    issues: Vec<Issue> = []
     items: Vec<Entry> = []
     files: u64 = 0
     bytes: u64 = 0
@@ -88,28 +103,47 @@ fn kind_of(name: str) -> u8 {
     5
 }
 
-fn read_dir(path: str) -> Batch needs { Disk } {
+// Only count WIM files from enumeration data. Keep their reparse attribute
+// so content comparison and removal stay disabled. Never descend into one.
+fn reparse_reason(flags:i32, tag:u64) -> i32 {
+    if tag==0x80000008 && (flags & 16)==0 { return 0 }
+    if tag==0xa000000c || tag==0xa0000003 { return -1 }
+    if tag==0x8000001b { return -5 }
+    if tag==0x80000023 { return -6 }
+    -7
+}
+
+fn read_dir(path: str) -> Batch needs { Disk, Progress } {
     let handle = Disk.start(path)
-    if handle == 0 { return Batch { skipped: 1, failed: true } }
+    if handle == 0 {
+        let code=Disk.error()
+        return Batch { skipped:1,failed:true,issues:[Issue {path:path.clone(),code}] }
+    }
     defer Disk.close(handle)
     let result = Batch {}
     let buf = Vec.filled<u8>(1024, 0)
-    let dates = Vec.filled<u64>(3, 0)
+    let dates = Vec.filled<u64>(4, 0) // Three timestamps and the Windows reparse tag.
     loop {
+        if result.items.len()%256==0 && Progress.cancelled()!=0 { break }
         let size = 0u64
         let flags = 0i32
         let n = Disk.next(handle, mut buf, mut size, mut flags, mut dates)
         if n <= 0 {
-            if n < 0 { result.skipped += 1 }
+            if n < 0 {
+                result.skipped += 1
+                let code=Disk.error()
+                result.issues.push(Issue {path:path.clone(),code})
+            }
             break
-        }
-        if (flags & 1024) != 0 {
-            result.skipped += 1
-            continue
         }
         if buf[0] == 46 && (n == 1 || (n == 2 && buf[1] == 46)) { continue }
         let name = std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()]) ?? ""
-        if name.is_empty() {
+        let reason=if name.is_empty() || buf[0]==0 { -3 } else if flags<0 { -flags }
+            else if (flags & 1024)!=0 { reparse_reason(flags,dates[3]) } else { 0 }
+        if reason!=0 {
+            if result.issues.len()<512 {
+                result.issues.push(Issue {path:if buf[0]==0 { path.clone() } else { join(path,name) },code:reason})
+            }
             result.skipped += 1
             continue
         }
@@ -124,41 +158,104 @@ fn read_dir(path: str) -> Batch needs { Disk } {
     result
 }
 
-fn scan(path: str) -> Tree needs { Disk, Progress, std.tasks.Tasks } {
-    let tree = Tree {}
-    tree.dirs.push(Folder { path: path.clone() })
-    let files = 0u64
-    let bytes = 0u64
-    let last = std.perf.now_ns()
-    let i = 0u64
-    while i < tree.dirs.len() {
-        // Workers enumerate independently. Only the UI thread assigns tree indices.
-        let end = std.num.min(i + 3072, tree.dirs.len())
-        let group = tree.dirs.view_of()[i..end]
-        let results = std.tasks.par_map_dynamic(group, 4) { dir => read_dir(dir.path) }
-        for batch in move results {
-            if i == 0 { tree.failed = batch.failed }
-            tree.skipped += batch.skipped
-            files += batch.files
-            bytes += batch.bytes
-            let items = move batch.items
-            for item in mut items {
-                if (item.attrs & 16) != 0 {
-                    item.child = tree.dirs.len()
-                    let sub = join(tree.dirs[i].path, item.name)
-                    tree.dirs.push(Folder { path: sub, parent: i })
-                }
-            }
-            tree.dirs[i].items = move items
-            i += 1
-        }
-        if std.perf.now_ns() - last > 50000000 {
-            if Progress.progress(files, bytes) != 0 {
-                tree.cancelled = true
-                return tree
-            }
-            last = std.perf.now_ns()
-        }
+// Directory IDs stay stable when a preview changes the order of pending work.
+struct Walk {
+    queue: Vec<u64> = [0]
+    head: u64 = 0
+    urgent: Vec<u64> = []
+    focus: u64 = 0
+    limit: i32 = 0
+    files: u64 = 0
+    bytes: u64 = 0
+}
+
+fn pending(w:Walk) -> bool { !w.urgent.is_empty() || w.head<w.queue.len() }
+
+fn inside(t:Tree, dir:u64, root:u64) -> bool {
+    let k=dir
+    while k>root { k=t.dirs[k].parent }
+    k==root
+}
+
+fn prioritize(mut w:Walk, t:Tree, focus:u64) {
+    if w.focus==focus { return }
+    w.focus=focus
+    w.queue=[]
+    w.urgent=[]
+    w.head=0
+    for i in 0..t.dirs.len() {
+        if t.dirs[i].complete { continue }
+        if focus>0 && inside(t,i,focus) { w.urgent.push(i) }
+        else { w.queue.push(i) }
     }
+}
+
+fn read_group(t:Tree, ids:[u64], chunk:u64) -> Vec<Batch> needs {Disk, Progress, std.tasks.Tasks} {
+    std.tasks.par_map_dynamic(ids,chunk) { id => read_dir(t.dirs[id].path) }
+}
+
+fn advance(mut t:Tree, mut w:Walk) needs {Disk, Progress, std.tasks.Tasks} {
+    let priority=!w.urgent.is_empty()
+    let size=batch_size(w.limit)
+    let work=Vec.new<u64>()
+    if priority {
+        for _ in 0..std.num.min(size,w.urgent.len()) { work.push(w.urgent.pop() ?? 0) }
+    } else {
+        let end=std.num.min(w.head+size,w.queue.len())
+        for k in w.head..end { work.push(w.queue[k]) }
+        w.head=end
+    }
+    let chunk=grain(work.len(),w.limit)
+    let results=scope {
+        let task=fork {
+            let batch=read_group(t,work,chunk)
+            Progress.wake()
+            batch
+        }
+        while !task.is_finished() { Progress.pump() }
+        task.join_ok()
+    }
+    if Progress.cancelled()!=0 {
+        // Never commit the interrupted directory. Resume will read the whole batch again.
+        if priority { for id in work { w.urgent.push(id) } } else { w.head-=work.len() }
+        t.cancelled=true
+        return
+    }
+    let k=0u64
+    for batch in move results {
+        let i=work[k]
+        k+=1
+        if i==0 { t.failed=batch.failed }
+        t.skipped+=batch.skipped
+        t.dirs[i].complete=true
+        t.dirs[i].skipped=batch.skipped
+        t.dirs[i].issues=move batch.issues
+        w.files+=batch.files
+        w.bytes+=batch.bytes
+        let items=move batch.items
+        for item in mut items {
+            if (item.attrs & 16)!=0 {
+                item.child=t.dirs.len()
+                let sub=join(t.dirs[i].path,item.name)
+                t.dirs.push(Folder {path:sub,parent:i})
+                if priority { w.urgent.push(item.child) } else { w.queue.push(item.child) }
+            }
+        }
+        t.dirs[i].items=move items
+    }
+    if Progress.progress(w.files,w.bytes)!=0 && pending(w) {t.cancelled=true}
+}
+
+priv fn scan(path:str) -> Tree needs {Disk,Progress,std.tasks.Tasks} {
+    let tree=Tree {dirs:[Folder {path:path.clone()}]}
+    let w=Walk {limit:Progress.readers(wide(path))}
+    while pending(w) && !tree.cancelled { advance(mut tree,mut w) }
     tree
 }
+
+fn grain(count:u64, limit:i32) -> u64 {
+    if limit<=0 { return 2 }
+    let n=limit.to_u64()
+    std.num.max(1,(count+n-1)/n)
+}
+fn batch_size(limit:i32) -> u64 { if limit<=0 { 8192 } else { limit.to_u64()*16 } }

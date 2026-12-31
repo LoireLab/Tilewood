@@ -1,7 +1,11 @@
 namespace tilewood
 
 shareable extern service IO {
+    fn date(@ptr text: [u16], end: i32) -> u64 = "tw_date"
     fn now() -> u64 = "tw_now"
+    fn metadata(@ptr path:[u16]) -> u64 = "tw_metadata"
+    fn meta_next(cursor:u64,mut name:[u8],mut out:[u64]) -> i32 = "tw_meta_next"
+    fn meta_end(cursor:u64) = "tw_meta_end"
     fn meta(@ptr path: [u16], size: u64, modified: u64, mut out: [u64]) -> i32 = "tw_meta"
     fn sample(@ptr path: [u16], size: u64, modified: u64, mut out: u64) -> i32 = "tw_sample"
     fn equal(@ptr a: [u16], @ptr b: [u16], size: u64, ma: u64, mb: u64) -> i32 = "tw_equal"
@@ -19,28 +23,88 @@ fn disk_path(s: str) -> Vec<u16> {
     wide(s)
 }
 
-fn measure(mut t: Tree) -> bool needs { IO, Progress } {
-    if t.offline { return false }
-    let seen = Set.new<FileId>()
-    let v = Vec.filled<u64>(5,0)
-    let count = 0u64
-    let unknown = 0u64
-    for d in mut t.dirs {
-        for e in mut d.items {
-            if e.child != 0 || e.space { continue }
-            if count % 256 == 0 && Progress.progress(count,0) != 0 { return false }
-            count += 1
-            e.allocated = 0
-            e.alias = false
-            if IO.meta(disk_path(join(d.path,e.name)),e.size,e.modified,mut v) == 0 {
-                unknown += 1
-                continue
+@derive(Copy)
+struct Allocation {
+    id: FileId = FileId { volume:0,high:0,low:0 }
+    bytes: u64 = 0
+    known: bool = false
+}
+
+fn folder_sizes(d: Folder) -> Vec<Allocation> needs { IO, Progress } {
+    let sizes = Vec.filled<Allocation>(d.items.len(),Allocation {})
+    let lookup = Map.new<str,u64>()
+    for i in 0..d.items.len() {
+        let e=d.items[i]
+        if e.child==0 && !e.space { lookup.insert(e.name.clone(),i) }
+    }
+    if lookup.is_empty() { return sizes }
+    let v = Vec.filled<u64>(7,0)
+    let cursor = IO.metadata(disk_path(d.path))
+    if cursor!=0 {
+        defer IO.meta_end(cursor)
+        let buf = Vec.filled<u8>(1024,0)
+        loop {
+            let n = IO.meta_next(cursor,mut buf,mut v)
+            if n<=0 { break }
+            let name = std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()]) ?? ""
+            let .Some(i) = lookup.remove(name) else { continue }
+            let e=d.items[i]
+            if e.size==v[4] && e.modified==v[5] && e.created==v[6] {
+                sizes[i]=Allocation { id:identity(v),bytes:v[0],known:true }
             }
-            e.allocated = v[0]
-            if v[4] > 1 { e.alias = !seen.insert(identity(v)) }
         }
     }
-    t.unknown = unknown
+    for i in 0..d.items.len() {
+        if sizes[i].known || d.items[i].child!=0 || d.items[i].space || (d.items[i].attrs&1024)!=0 { continue }
+        if Progress.cancelled()!=0 { break }
+        let e=d.items[i]
+        if IO.meta(disk_path(join(d.path,e.name)),e.size,e.modified,mut v)!=0 {
+            sizes[i]=Allocation { id:identity(v),bytes:v[0],known:true }
+        }
+    }
+    sizes
+}
+
+fn measure(mut t: Tree) -> bool needs { IO, Progress, std.tasks.Tasks } {
+    if t.offline || t.dirs.is_empty() { return false }
+    let seen = Set.new<FileId>()
+    let missing=Vec.new<Issue>()
+    let unknown = 0u64
+    let limit = Progress.readers(wide(t.dirs[0].path))
+    let i=0u64
+    Progress.total(t.dirs.len())
+    while i<t.dirs.len() {
+        let end=std.num.min(i+batch_size(limit),t.dirs.len())
+        let group=t.dirs.view_of()[i..end]
+        let chunk=grain(end-i,limit)
+        let results=scope {
+            let task=fork {
+                let sizes=std.tasks.par_map_dynamic(group,chunk) { dir => folder_sizes(dir) }
+                Progress.wake()
+                sizes
+            }
+            while !task.is_finished() { Progress.pump() }
+            task.join_ok()
+        }
+        if Progress.cancelled()!=0 { return false }
+        for sizes in move results {
+            for j in 0..sizes.len() {
+                let e=t.dirs[i].items[j]
+                if e.child!=0 || e.space { continue }
+                let info=sizes[j]
+                if !info.known {
+                    unknown+=1
+                    if missing.len()<512 { missing.push(Issue {path:join(t.dirs[i].path,e.name),code:-2}) }
+                }
+                t.dirs[i].items[j].allocated=info.bytes
+                t.dirs[i].items[j].alias=info.known && !seen.insert(info.id)
+            }
+            i+=1
+        }
+        if Progress.progress(i,0)!=0 { return false }
+    }
+    t.unknown=unknown
+    t.missing=move missing
     true
 }
 
@@ -53,6 +117,7 @@ struct Candidate {
 }
 
 struct Copies {
+    errors: Vec<Issue> = []
     rows: Vec<Row> = []
     bytes: u64 = 0
     skipped: u64 = 0
@@ -64,6 +129,11 @@ fn full(t: Tree, e: Candidate) -> str {
     join(t.dirs[e.dir].path,t.dirs[e.dir].items[e.k].name)
 }
 
+fn copy_error(mut result:Copies,path:str) {
+    result.skipped+=1
+    if result.errors.len()<512 { result.errors.push(Issue {path:path.clone(),code:-4}) }
+}
+
 fn copies(t: Tree, root: u64, ru: bool) -> Copies needs { IO, Progress } {
     let result = Copies {}
     if t.offline { return result }
@@ -71,18 +141,20 @@ fn copies(t: Tree, root: u64, ru: bool) -> Copies needs { IO, Progress } {
     for i in branch(t,root) {
         for j in 0..t.dirs[i].items.len() {
             let e = t.dirs[i].items[j].size
-            if e > 0 && t.dirs[i].items[j].counted {
+            if e > 0 && t.dirs[i].items[j].counted && (t.dirs[i].items[j].attrs&1024)==0 {
                 list.push(Candidate { dir:i, k:j, size:e, modified:t.dirs[i].items[j].modified })
             }
         }
     }
     list.sort_by { a,b => b.size.cmp(a.size) }
+    Progress.total(list.len())
     let from = 0u64
     let v = Vec.filled<u64>(5,0)
     while from < list.len() {
         let end = from + 1
         while end < list.len() && list[end].size == list[from].size { end += 1 }
-        if end == from + 1 { from = end
+        if end == from + 1 { if from%256==0 && Progress.progress(from,result.bytes)!=0 {return Copies {stopped:true}}
+            from = end
             continue
         }
         let seen = Set.new<FileId>()
@@ -91,21 +163,21 @@ fn copies(t: Tree, root: u64, ru: bool) -> Copies needs { IO, Progress } {
             if Progress.progress(j,result.bytes) != 0 { return Copies { stopped:true } }
             let item = list[j]
             let path = disk_path(full(t,item))
-            if IO.meta(path,item.size,item.modified,mut v) == 0 { result.skipped += 1
+            if IO.meta(path,item.size,item.modified,mut v) == 0 { copy_error(mut result,full(t,item))
                 continue
             }
             if !seen.insert(identity(v)) { continue }
             list[j].allocated = v[0]
             list[j].links = v[4]
             let sample = 0u64
-            if IO.sample(path,item.size,item.modified,mut sample) == 0 { result.skipped += 1
+            if IO.sample(path,item.size,item.modified,mut sample) == 0 { copy_error(mut result,full(t,item))
                 continue
             }
             let indices = buckets.remove(sample) ?? Vec.new<u64>()
             for first in indices {
                 let other = list[first]
                 let ok = IO.equal(disk_path(full(t,other)),path,item.size,other.modified,item.modified)
-                if ok < 0 { result.skipped += 1
+                if ok < 0 { copy_error(mut result,full(t,item))
                     continue
                 }
                 if ok == 0 { continue }

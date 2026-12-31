@@ -34,9 +34,9 @@ fn day(tick: u64) -> str needs { Win } {
     if s.len() >= 10 { s[0..10].clone() } else { "" }
 }
 
-fn date_value(text: str, end: bool) -> u64 needs { Win } {
+fn date_value(text: str, end: bool) -> u64 needs { Win, IO } {
     if text.is_empty() { return 0 }
-    let tick = Win.date(wide(text), if end { 1 } else { 0 })
+    let tick = IO.date(wide(text), if end { 1 } else { 0 })
     if tick == 0 || day(tick) != text { return std.u64.MAX }
     tick
 }
@@ -58,7 +58,7 @@ fn amount(s: str) -> u64 {
     n * scale
 }
 
-fn edit_rules(ru: bool, mut o: Options) needs { Win } {
+fn edit_rules(ru: bool, mut o: Options) needs { Win, IO } {
     let r = o.rules.clone()
     let spec = if ru {
         "Включать маски|Нет|Да\t${flag(r.use_include)}\nМаски через ;\t${r.include}\nИсключать маски|Нет|Да\t${flag(r.use_exclude)}\nИсключения через ;\t${r.exclude}\nРазмеры|Нет|Да\t${flag(r.use_size)}\nОт, байт или K/M/G\t${r.minimum}\nДо, 0 без ограничения\t${r.maximum}\nДаты|Нет|Да\t${flag(r.use_date)}\nВыбрать дату|Изменения|Создания|Доступа\t${r.date}\nС, ГГГГ-ММ-ДД\t${day(r.after)}\nПо, ГГГГ-ММ-ДД\t${day(r.before)}"
@@ -79,9 +79,9 @@ fn edit_rules(ru: bool, mut o: Options) needs { Win } {
 
 fn edit_view(ru: bool, mut o: Options) needs { Win } {
     let spec = if ru {
-        "Карта|Квадраты с рельефом|Полосы с рельефом|Плоские полосы\t${o.mode}\nПервое деление полос|Вертикальное|Горизонтальное\t${flag(o.horizontal)}\nВысота, % (0–400)\t${o.height}\nМасштаб, % (0–100)\t${o.scale}\nГлубина (1–128)\t${o.depth}\nСортировка|Размер|Имя|Изменение|Создание|Доступ\t${o.sort}\nПорядок|По убыванию|По возрастанию\t${flag(o.ascending)}\nСкрытые объекты|Скрывать|Показывать\t${flag(o.hidden)}\nСвободное место|Скрывать|В корне без фильтров\t${flag(o.free)}\nПри выборе папки|Сканировать папку|Сканировать весь диск\t${flag(o.drive)}\nПри запуске|Стартовое окно|Последняя папка\t${flag(o.restore)}"
+        "Карта|Квадраты с рельефом|Полосы с рельефом|Гладкие полосы|Гладкие квадраты\t${o.mode}\nПервое деление полос|Вертикальное|Горизонтальное\t${flag(o.horizontal)}\nВысота, % (0–400)\t${o.height}\nМасштаб, % (0–100)\t${o.scale}\nГлубина (1–128)\t${o.depth}\nСортировка|Размер|Имя|Изменение|Создание|Доступ\t${o.sort}\nПорядок|По убыванию|По возрастанию\t${flag(o.ascending)}\nСкрытые объекты|Скрывать|Показывать\t${flag(o.hidden)}\nСвободное место|Скрывать|В корне без фильтров\t${flag(o.free)}\nПри выборе папки|Сканировать папку|Сканировать весь диск\t${flag(o.drive)}\nПри запуске|Стартовое окно|Последняя папка\t${flag(o.restore)}"
     } else {
-        "Layout|Shaded squares|Shaded strips|Flat strips\t${o.mode}\nFirst split|Vertical|Horizontal\t${flag(o.horizontal)}\nHeight, % (0–400)\t${o.height}\nScale, % (0–100)\t${o.scale}\nDepth (1–128)\t${o.depth}\nSort by|Size|Name|Modified|Created|Last accessed\t${o.sort}\nOrder|Descending|Ascending\t${flag(o.ascending)}\nHidden items|Hide|Show\t${flag(o.hidden)}\nFree space|Hide|Show at root without filters\t${flag(o.free)}\nWhen opening a folder|Scan folder|Scan entire drive\t${flag(o.drive)}\nOn startup|Welcome screen|Last folder\t${flag(o.restore)}"
+        "Layout|Shaded squares|Shaded strips|Smooth strips|Smooth squares\t${o.mode}\nFirst split|Vertical|Horizontal\t${flag(o.horizontal)}\nHeight, % (0–400)\t${o.height}\nScale, % (0–100)\t${o.scale}\nDepth (1–128)\t${o.depth}\nSort by|Size|Name|Modified|Created|Last accessed\t${o.sort}\nOrder|Descending|Ascending\t${flag(o.ascending)}\nHidden items|Hide|Show\t${flag(o.hidden)}\nFree space|Hide|Show at root without filters\t${flag(o.free)}\nWhen opening a folder|Scan folder|Scan entire drive\t${flag(o.drive)}\nOn startup|Welcome screen|Last folder\t${flag(o.restore)}"
     }
     let .Some(text) = ask(tr(ru, "View and scanning", "Вид и сканирование"), spec, 0) else { return }
     let v = text.split("\n")
@@ -114,7 +114,7 @@ fn read_data(path: str, limit: u64) -> str needs { std.sys.Fs } {
     bytes.to_str() ?? ""
 }
 
-fn preferences(mut a: App, menu: i32) needs { Win, std.sys.Fs } {
+fn preferences(mut a: App, menu: i32) needs { Win, IO, std.sys.Fs } {
     let ru = a.ru
     let o = a.opts.clone()
     if menu == 16 { edit_rules(ru, mut o) }
@@ -124,7 +124,7 @@ fn preferences(mut a: App, menu: i32) needs { Win, std.sys.Fs } {
             "Настроить фильтры…\tF3\n${check(o.rules.enabled)}Применять фильтры\nСбросить фильтры и поиск\n-\nОткрыть фильтр…\nСохранить фильтр…"
         } else {
             "Edit filters…\tF3\n${check(o.rules.enabled)}Apply filters\nClear filters and search\n-\nOpen filter…\nSave filter…"
-        }), 300, 54)
+        }), a.width-405, 130)
         if id == 1 { edit_rules(ru, mut o) }
         if id == 2 { o.rules.enabled = !o.rules.enabled }
         if id == 3 {
@@ -151,10 +151,25 @@ fn preferences(mut a: App, menu: i32) needs { Win, std.sys.Fs } {
         if id == 5 { write_data(ru, choose("json", true), std.json.encode(o.rules)) }
     } else {
         let id = Win.menu(wide(if ru {
-            "Вид и сканирование…\tF4\nВыделение и подсказки…\nЦвет файла…\nЦвет папки…\n-\n${check(o.colors)}Цвета расширений\nИзменить схему…\nЗагрузить .col…\nСохранить .col…\nВернуть исходные цвета\nВыбрать цвет расширения…"
+            "Вид и сканирование…\tF4\nВыделение и подсказки…\nЦвет файла…\nЦвет папки…\n-\n${check(o.colors)}Цвета расширений\nИзменить схему…\nЗагрузить .col…\nСохранить .col…\nВернуть исходные цвета\nВыбрать цвет расширения…\n-\n${check(o.folder_names)}Названия папок на карте\n${check(o.soft)}Мягкие цвета стандартной схемы\n${check(o.contrast)}Контрастные границы в гладком режиме\n-\nГруппировка…"
         } else {
-            "View and scanning…\tF4\nSelection and tooltips…\nFile color…\nFolder color…\n-\n${check(o.colors)}Color by extension\nEdit color scheme…\nLoad .col…\nSave .col…\nRestore default colors\nChoose extension color…"
-        }), 405, 54)
+            "View and scanning…\tF4\nSelection and tooltips…\nFile color…\nFolder color…\n-\n${check(o.colors)}Color by extension\nEdit color scheme…\nLoad .col…\nSave .col…\nRestore default colors\nChoose extension color…\n-\n${check(o.folder_names)}Folder names on map\n${check(o.soft)}Soft default colors\n${check(o.contrast)}High contrast in smooth mode\n-\nGrouping…"
+        }), 364, 47)
+        if id == 0 { return }
+        if id == 14 {
+            let _=grouping_menu(mut a,364,47)
+            return
+        }
+        if id == 13 { a.opts.contrast = !a.opts.contrast
+            return
+        }
+        if id == 12 { a.opts.soft = !a.opts.soft
+            return
+        }
+        if id == 11 {
+            a.opts.folder_names = !a.opts.folder_names
+            return
+        }
         if id == 1 { edit_view(ru, mut o) }
         if id == 2 {
             let spec = if ru {
@@ -216,6 +231,7 @@ fn preferences(mut a: App, menu: i32) needs { Win, std.sys.Fs } {
             o.colors = true
         }
     }
+    reset_view(mut a)
     if valid_options(o) { a.opts = move o }
     a.scroll = 0
     apply(mut a.tree, a.query, a.opts)

@@ -60,8 +60,10 @@ static HWND control(HWND parent,LPCWSTR cls,LPCWSTR text,DWORD flags,int x,int y
 }
 
 // Each row has a caption, an optional list of choices and a tab before its value.
-// A single multi-line editor is used for .col files.
+// Mode 3 reuses the .col editor as a read-only viewer.
 int tw_form(const WCHAR *title,const WCHAR *spec,int mode,WCHAR *out,size_t cap) {
+    int viewer=mode==3;
+    if(viewer) mode=1;
     WCHAR *copy=_wcsdup(spec);
     if (!copy || !cap) { free(copy); return -1; }
     static HBRUSH bg;
@@ -77,11 +79,12 @@ int tw_form(const WCHAR *title,const WCHAR *spec,int mode,WCHAR *out,size_t cap)
     }
     int count=1;
     if (!mode) for(const WCHAR *p=spec;*p;p++) count+=*p=='\n';
+    int w=viewer ? 720 : 580;
     int h=mode==1 ? 414 : 108+count*37;
     RECT r;
     GetWindowRect(win,&r);
     HWND dlg=CreateWindowExW(WS_EX_DLGMODALFRAME,L"TilewoodForm",title,
-        WS_CAPTION|WS_SYSMENU|WS_POPUP,(r.left+r.right-px(580))/2,(r.top+r.bottom-px(h))/2,px(580),px(h),win,NULL,GetModuleHandleW(NULL),NULL);
+        WS_CAPTION|WS_SYSMENU|WS_POPUP,(r.left+r.right-px(w))/2,(r.top+r.bottom-px(h))/2,px(w),px(h),win,NULL,GetModuleHandleW(NULL),NULL);
     if (!dlg) { free(copy); return -1; }
     HWND inputs[14]={0};
     int choices[14]={0}, n=0;
@@ -93,7 +96,7 @@ int tw_form(const WCHAR *title,const WCHAR *spec,int mode,WCHAR *out,size_t cap)
         WCHAR *choices_text=wcschr(p,'|');
         if(choices_text) *choices_text++=0;
         int y=17+n*37;
-        control(dlg,L"STATIC",p,0,18,y+3,mode==1?525:207,24,0);
+        control(dlg,L"STATIC",p,0,18,y+3,mode==1?w-55:207,24,0);
         if (choices_text || mode==2) {
             choices[n]=mode!=2;
             inputs[n]=control(dlg,L"COMBOBOX",L"",WS_TABSTOP|WS_VSCROLL|(mode==2 ? CBS_DROPDOWN|CBS_AUTOHSCROLL : CBS_DROPDOWNLIST),225,y,318,320,100+n);
@@ -111,14 +114,17 @@ int tw_form(const WCHAR *title,const WCHAR *spec,int mode,WCHAR *out,size_t cap)
                 if(GetComboBoxInfo(inputs[n],&info)) SHAutoComplete(info.hwndItem,SHACF_FILESYS_DIRS);
             } else SendMessageW(inputs[n],CB_SETCURSEL,_wtoi(val),0);
         } else {
-            inputs[n]=control(dlg,L"EDIT",val,WS_TABSTOP|WS_BORDER|(mode==1 ? ES_MULTILINE|ES_WANTRETURN|WS_VSCROLL|ES_AUTOVSCROLL : ES_AUTOHSCROLL),
-                mode==1?18:225,mode==1?47:y,mode==1?525:318,mode==1?256:25,100+n);
-            SendMessageW(inputs[n],EM_SETLIMITTEXT,mode==1?30000:1024,0);
+            inputs[n]=control(dlg,L"EDIT",val,WS_TABSTOP|WS_BORDER|(viewer ? ES_READONLY : 0)|(mode==1 ? ES_MULTILINE|ES_WANTRETURN|WS_VSCROLL|ES_AUTOVSCROLL : ES_AUTOHSCROLL),
+                mode==1?18:225,mode==1?47:y,mode==1?w-55:318,mode==1?256:25,100+n);
+            if(!viewer) SendMessageW(inputs[n],EM_SETLIMITTEXT,mode==1?30000:1024,0);
         }
         n++;
     }
-    control(dlg,L"BUTTON",(russian ? L"Применить" : L"Apply"),WS_TABSTOP|BS_DEFPUSHBUTTON,302,h-87,116,32,IDOK);
-    control(dlg,L"BUTTON",(russian ? L"Отмена" : L"Cancel"),WS_TABSTOP,428,h-87,115,32,IDCANCEL);
+    if(viewer) control(dlg,L"BUTTON",russian ? L"Закрыть" : L"Close",WS_TABSTOP|BS_DEFPUSHBUTTON,w-152,h-87,115,32,IDCANCEL);
+    else {
+        control(dlg,L"BUTTON",(russian ? L"Применить" : L"Apply"),WS_TABSTOP|BS_DEFPUSHBUTTON,302,h-87,116,32,IDOK);
+        control(dlg,L"BUTTON",(russian ? L"Отмена" : L"Cancel"),WS_TABSTOP,428,h-87,115,32,IDCANCEL);
+    }
     answer=0;
     EnableWindow(win,FALSE);
     ShowWindow(dlg,SW_SHOW);
@@ -130,7 +136,7 @@ int tw_form(const WCHAR *title,const WCHAR *spec,int mode,WCHAR *out,size_t cap)
         if(!IsDialogMessageW(dlg,&m)) { TranslateMessage(&m); DispatchMessageW(&m); }
     }
     int len=0;
-    if(answer==IDOK && n==count) {
+    if(!viewer && answer==IDOK && n==count) {
         for(int i=0;i<n;i++) {
             if ((size_t)len+GetWindowTextLengthW(inputs[i])+16>=cap) {len=-1; break;}
             if (i) out[len++]=L'\n';
@@ -162,6 +168,21 @@ int tw_color(unsigned initial) {
     CHOOSECOLORW c={.lStructSize=sizeof c,.hwndOwner=win,.rgbResult=rgb(initial),
         .lpCustColors=samples,.Flags=CC_RGBINIT|CC_FULLOPEN};
     return ChooseColorW(&c) ? (int)rgb(c.rgbResult) : -1;
+}
+
+// Each record is a drive type, a UTF-16 length and the exact root path.
+int tw_drives(WCHAR *out,size_t cap) {
+    DWORD mask=GetLogicalDrives();
+    size_t n=0;
+    WCHAR path[]=L"A:\\";
+    for(;mask && n+5<=cap;mask>>=1,path[0]++) {
+        if(!(mask&1)) continue;
+        out[n++]=(WCHAR)GetDriveTypeW(path);
+        out[n++]=3;
+        memcpy(out+n,path,3*sizeof(WCHAR));
+        n+=3;
+    }
+    return (int)n;
 }
 
 uint64_t tw_capacity(const WCHAR *path,uint64_t *avail) {

@@ -1,0 +1,132 @@
+namespace tilewood
+
+struct Drive {
+    path: str
+    kind: u16
+    total: u64 = 0
+    free: u64 = 0
+}
+
+// Paths can contain separators and newlines. Keep the native UTF-16 lengths.
+fn drive_paths(buf: [u16]) -> Vec<Drive> {
+    let result: Vec<Drive> = []
+    let i = 0u64
+    while i+2<=buf.len {
+        let end = i+2+buf[i+1].to_u64()
+        if end>buf.len { break }
+        let path = std.sys.utf16_slice_to_utf8(buf[i+2..end]) ?? ""
+        if !path.is_empty() { result.push(Drive { path:path, kind:buf[i] }) }
+        i = end
+    }
+    result
+}
+
+fn connected_drives() -> Vec<Drive> needs { Win } {
+    let buf = Vec.filled<u16>(65536,0)
+    let n = Win.drives(mut buf)
+    let drives = drive_paths(buf.view_of()[0..n.to_u64()])
+    for i in 0..drives.len() {
+        // Avoid waking optical media or waiting for remote shares.
+        if drives[i].kind==3 || drives[i].kind==6 {
+            let free = 0u64
+            let total = Win.capacity(wide(drives[i].path),mut free)
+            drives[i].total = total
+            drives[i].free = std.num.min(free,total)
+        }
+    }
+    drives
+}
+
+fn drive_name(d: Drive, ru: bool) -> str {
+    if d.path=="/" { return tr(ru,"File system","Файловая система") }
+    if d.path.starts_with("/") { return d.path.clone() }
+    if d.kind==2 { return tr(ru,"Removable drive","Съёмный диск") }
+    if d.kind==3 { return tr(ru,"Local disk","Локальный диск") }
+    if d.kind==4 { return tr(ru,"Network drive","Сетевой диск") }
+    if d.kind==5 { return tr(ru,"Optical drive","Оптический диск") }
+    if d.kind==6 { return tr(ru,"RAM disk","RAM-диск") }
+    tr(ru,"Drive","Диск")
+}
+
+fn menu_label(path:str) -> str {
+    let title=path.replace("\n"," ").replace("\r"," ").replace("\t"," ")
+    if std.path.host_flavor() is .Windows { title.replace("&","&&") } else { title.clone() }
+}
+
+fn quick_path(history:Vec<str>,ru:bool) -> Option<str> needs { Win } {
+    let paths=Vec.new<str>()
+    let lines=Vec.new<str>()
+    for d in connected_drives() {
+        paths.push(d.path.clone())
+        let label=if d.path.starts_with("/") { menu_label(d.path) } else { "${d.path}    ${drive_name(d,ru)}" }
+        lines.push("  $label")
+    }
+    let recent=paths.len()
+    for path in history {
+        if paths.contains(path) || path.is_empty() { continue }
+        if paths.len()==recent && recent>0 { lines.push("-") }
+        paths.push(path.clone())
+        lines.push("  ${menu_label(path)}")
+    }
+    if lines.is_empty() { return .None }
+    let id=Win.menu(wide(std.text.join(lines,"\n")),145,47)
+    if id>0 && id.to_u64()<=paths.len() { .Some(paths[(id-1).to_u64()].clone()) } else { .None }
+}
+
+fn drive_rows(h: i32) -> u64 { std.num.max(1,std.num.min(6,(h-258)/76)).to_u64() }
+
+fn drive_card(d: Drive, ru: bool, id: i32, x: i32, y: i32, width: i32) needs { Win } {
+    let name = drive_name(d,ru)
+    let key = if d.path.starts_with("/") { "/" } else { d.path[0..2].clone() }
+    let track = width-120
+    let detail = ""
+    Win.panel(x,y,width,68,8,0x151f2f)
+    label(x+8,y,58,68,key,0x8be9d4,10)
+    if d.total>0 {
+        let free = human(d.free,ru)
+        let total = human(d.total,ru)
+        let low=d.free<=d.total/10
+        let share=percent(d.total-d.free,d.total,ru)
+        detail = if ru { "Занято $share    Свободно $free из $total" } else { "$share used    $free free of $total" }
+        let warning=if low { tr(ru,"Low space","Мало места") } else { name.clone() }
+        label(x+72,y+10,140,26,warning,if low {0xffb477} else {0xeaf3ff},1)
+        label(x+212,y+10,track-140,26,detail,0xb6c9e0,4)
+        let used = (track.to_f64()*(d.total-d.free).to_f64()/d.total.to_f64()).to_i32()
+        Win.box(x+72,y+44,track,6,0x26354a)
+        if used>0 { Win.box(x+72,y+44,used,6,if low {0xffb477} else {0x63e1c4}) }
+    } else {
+        label(x+72,y,track,68,name,0xeaf3ff,17)
+    }
+    label(x+width-40,y,32,68,"›",0x8be9d4,10)
+    Win.hit(id,x,y,width,68,wide(if ru { "Сканировать $key $name  $detail" } else { "Scan $key $name  $detail" }))
+}
+
+fn drive_picker(mut a: App) needs { Win } {
+    let ru = a.ru
+    let count = drive_rows(a.height)
+    let pages = (a.drives.len()+count-1)/count
+    a.drive_page = std.num.min(a.drive_page,std.num.max(1,pages)-1)
+    let first = a.drive_page*count
+    let rows = std.num.min(count,a.drives.len()-first)
+    let width = 596i32
+    let x = (a.width-width)/2
+    // Keep navigation and the folder button in place on a short last page.
+    let slots = std.num.min(count,a.drives.len()).to_i32()
+    let y = (a.height-60-slots*76)/2
+    let title = if pages==0 { tr(ru,"Choose a folder to scan","Выберите папку для сканирования") }
+        else { tr(ru,"Choose a drive to scan","Выберите диск") }
+    let heading=if pages==0 { title.clone() } else { "$title  (${a.drives.len()})" }
+    label(x+46,y,width-92,36,heading,0xeaf3ff,10)
+    if pages>1 {
+        label(x+width-114,y,68,36,if ru { "${a.drive_page+1} из $pages" } else { "${a.drive_page+1} of $pages" },0xb6c9e0,11)
+    }
+    if a.drive_page>0 { command(120,x,y,46,36,"←",false) }
+    if a.drive_page+1<pages { command(121,x+width-46,y,46,36,"→",false) }
+    for i in 0..rows {
+        drive_card(a.drives[first+i],ru,600+i.to_i32(),x,y+54+i.to_i32()*76,width)
+    }
+    let bottom = y+76+slots*76
+    let inset = if ru { 90 } else { 118 }
+    command(118,x+inset,bottom,200,42,tr(ru,"Open folder   Ctrl+O","Выбрать папку   Ctrl+O"),pages==0)
+    label(x+inset+218,bottom,232,42,tr(ru,"or drop a folder here","или перетащите папку сюда"),0xb6c9e0,0)
+}

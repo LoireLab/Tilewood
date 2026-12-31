@@ -17,14 +17,20 @@ struct Tile {
     rect: Rect
     dir: u64
     index: u64
+    bucket: u64 = 0
 }
 
 struct Chart {
     pixels: Vec<u32>
     width: i32
     tiles: Vec<Tile> = []
+    buckets: Vec<Part> = []
+    legend: Vec<Group> = []
+    folders: Vec<Tile> = []
     bounds: Map<u64, Rect> = Map.new()
     colors: Map<str, u32> = Map.new()
+    // Two representative colors for each visible file group in a custom palette.
+    swatches: Vec<u32> = []
 }
 
 // Slopes of the accumulated parabolic ridges, evaluated in map coordinates.
@@ -37,7 +43,15 @@ struct Surface {
     strength: f64 = 0.86
 }
 
+fn smooth(mode:u64) -> bool { mode==2 || mode==3 }
+
+fn with_finish(mode:u64, matte:bool) -> u64 {
+    if mode==0 || mode==3 { if matte { 3 } else { 0 } }
+    else { if matte { 2 } else { 1 } }
+}
+
 fn ridge(s: Surface, r: Rect, factor: f64) -> Surface {
+    if s.strength==0.0 { return s }
     let dx = 2.0 * s.strength / r.w.to_f64()
     let dy = 2.0 * s.strength / r.h.to_f64()
     Surface {
@@ -47,12 +61,30 @@ fn ridge(s: Surface, r: Rect, factor: f64) -> Surface {
     }
 }
 
+fn linear(c:u32) -> f64 {
+    let v=c.to_f64()/255.0
+    if v<=0.04045 { v/12.92 } else { std.f64.pow((v+0.055)/1.055,2.4) }
+}
+
+fn tile_ink(c:u32) -> u32 {
+    let light=0.2126*linear(c>>16)+0.7152*linear((c>>8)&255)+0.0722*linear(c&255)
+    // Crossover of the contrast ratios for white and #061423.
+    if light<0.1936 { 0xffffff } else { 0x061423 }
+}
+
 fn paint(mut chart: Chart, r: Rect, s: Surface, color: u32) {
     let red = (color >> 16).to_f64()
     let green = ((color >> 8) & 255).to_f64()
     let blue = (color & 255).to_f64()
     let w = if r.w >= 4 { r.w - 1 } else { r.w }
     let h = if r.h >= 4 { r.h - 1 } else { r.h }
+    if s.ax==0.0 && s.ay==0.0 {
+        for y in r.y..r.y+h {
+            let start=y.to_u64()*chart.width.to_u64()+r.x.to_u64()
+            for i in start..start+w.to_u64() { chart.pixels[i]=color }
+        }
+        return
+    }
     for y in r.y..r.y + h {
         let ny = s.ay * (y.to_f64() + 0.5) + s.by
         let line = y.to_u64() * chart.width.to_u64()
@@ -70,24 +102,45 @@ fn aspect(side: f64, area: f64, largest: f64, smallest: f64) -> f64 {
     std.num.max(largest / (width * width), (width * width) / smallest)
 }
 
-fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface, depth: u64, o: Options) {
+// Reuse the last pixel of each strip. Neighbours share one line, even
+// where several folder edges coincide. The hit rectangles stay untouched.
+fn folder_edges(mut chart:Chart,r:Rect,ink:u32) {
+    let x=std.num.max(0,r.x-1)
+    let y=std.num.max(0,r.y-1)
+    let end=r.x+r.w-1
+    let bottom=r.y+r.h-1
+    for i in x..end {
+        chart.pixels[(y*chart.width+i).to_u64()]=ink
+        chart.pixels[(bottom*chart.width+i).to_u64()]=ink
+    }
+    for j in y..bottom+1 {
+        chart.pixels[(j*chart.width+x).to_u64()]=ink
+        chart.pixels[(j*chart.width+end).to_u64()]=ink
+    }
+}
+
+fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface, depth: u64, o: Options, family:u64) {
     chart.bounds.insert(dir, bounds)
+    let grouped=o.grouping!=0 && !tree.diff
+    let parts=if grouped {map_parts(tree,dir,bounds,depth,o.grouping)} else {Vec.new<Part>()}
+    let count=if grouped {parts.len()} else {tree.dirs[dir].items.len()}
+    let squares = o.mode==0 || o.mode==3
     let factor = o.scale.to_f64() / 100.0
     let left = bounds
     let remaining = tree.dirs[dir].bytes
     let i = 0u64
     while remaining > 0 && left.w > 0 && left.h > 0 {
-        let vertical = if o.mode == 0 { left.w >= left.h } else { (depth % 2 == 0) != o.horizontal }
+        let vertical = if squares { left.w >= left.h } else { (depth % 2 == 0) != o.horizontal }
         let side = if vertical { left.h.to_f64() } else { left.w.to_f64() }
         let length = if vertical { left.w.to_f64() } else { left.h.to_f64() }
         let scale = side * length / remaining.to_f64()
-        let total = tree.dirs[dir].items[i].visible
+        let total = if grouped {parts[i].bytes} else {tree.dirs[dir].items[i].visible}
         let largest = total.to_f64() * scale
         let smallest = largest
         let worst = aspect(side, largest, largest, largest)
         let end = i + 1
-        while o.mode == 0 && end < tree.dirs[dir].items.len() {
-            let size = tree.dirs[dir].items[end].visible
+        while squares && end < count {
+            let size = if grouped {parts[end].bytes} else {tree.dirs[dir].items[end].visible}
             if size == 0 { break }
             largest = std.num.max(largest, size.to_f64() * scale)
             smallest = std.num.min(smallest, size.to_f64() * scale)
@@ -98,15 +151,18 @@ fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface
             end += 1
         }
         let strip = std.f64.round(length * total.to_f64() / remaining.to_f64()).to_i32()
+        if grouped && length>1.0 && total<remaining && strip==length.to_i32() { strip-=1 }
+        if grouped && strip==0 { strip=1 }
         // If the remaining files are subpixel, show their combined area.
-        if strip == 0 && o.sort == 0 && !o.ascending && o.mode == 0 {
+        if strip == 0 && o.sort == 0 && !o.ascending && squares {
             paint(mut chart, left, ridge(surface, left, factor), 0x8299b4)
             break
         }
         let offset = 0i32
         let used = 0u64
-        for j in i..end {
-            used += tree.dirs[dir].items[j].visible
+        for k in i..end {
+            let j=if grouped {parts[k].index} else {k}
+            used += if grouped {parts[k].bytes} else {tree.dirs[dir].items[j].visible}
             let edge = std.f64.round(side * used.to_f64() / total.to_f64()).to_i32()
             let r = if vertical {
                 Rect { x: left.x, y: left.y + offset, w: strip, h: edge - offset }
@@ -115,14 +171,54 @@ fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface
             }
             offset = edge
             if r.w == 0 || r.h == 0 { continue }
-            let child = tree.dirs[dir].items[j].child
             let s = ridge(surface, r, factor)
-            if child != 0 && r.w >= 9 && r.h >= 9 && depth + 1 < o.depth {
-                let inner = Rect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }
-                layout(mut chart, tree, child, inner, s, depth + 1, o)
+            let branch=if depth==0 {k} else {family}
+            if grouped && parts[k].kind!=7 {
+                let kind=parts[k].kind
+                let color=if !o.colors {0x9baec1u32} else if kind<6 {chart.legend[kind].rgb}
+                    else if o.grouping==2 {branch_tint(branch,k)} else {0xc8e7df}
+                paint(mut chart,r,s,color)
+                chart.buckets.push(parts[k].clone())
+                chart.tiles.push(Tile {rect:r,dir,index:0,bucket:chart.buckets.len()})
+                continue
+            }
+            let child = tree.dirs[dir].items[j].child
+            if child != 0 && r.w >= 9 && r.h >= 9 && depth + 1 < o.depth &&
+                (!grouped || expand_group(o.grouping,depth,r,bounds)) {
+                // The leaf already paints its own seam. Insets here compound with depth.
+                if depth == 0 && !tree.diff && r.w >= 112 && r.h >= 80 {
+                    chart.folders.push(Tile { rect: r, dir, index: j })
+                }
+                let first=chart.tiles.len()
+                let captions=chart.folders.len()
+                layout(mut chart, tree, child, r, s, depth + 1, o, branch)
+                if o.contrast && smooth(o.mode) && !tree.diff {
+                    // Pick one large, dense subfolder per branch, skipping wrapper directories.
+                    if depth>0 && r.w>=208 && r.h>=136 && chart.folders.len()==captions &&
+                        chart.tiles.len()-first>=(if grouped {2} else {12}) && (r.w<bounds.w || r.h<bounds.h) {
+                        chart.folders.push(Tile {rect:r,dir,index:j})
+                    }
+                    if (depth==0 && r.w>=44 && r.h>=36) || (r.w>=88 && r.h>=64) {
+                        folder_edges(mut chart,r,if depth==0 {0x142133} else {0x42596f})
+                    }
+                }
             } else {
-                let color = if tree.diff { tree.dirs[dir].items[j].attrs } else { shade(tree.dirs[dir].items[j], o, chart.colors) }
-                paint(mut chart, r, s, color)
+                let color = if tree.diff { tree.dirs[dir].items[j].attrs }
+                    else if grouped && child!=0 { if o.colors {branch_tint(if o.grouping==2 {branch} else {0},k)} else {0x9baec1} }
+                    else { shade(tree.dirs[dir].items[j], o, chart.colors) }
+                if !chart.swatches.is_empty() && child==0 && !tree.dirs[dir].items[j].space {
+                    let key=tree.dirs[dir].items[j].category.to_u64()*2
+                    if chart.swatches[key]>0xffffff { chart.swatches[key]=color }
+                    else if color!=chart.swatches[key] && chart.swatches[key+1]>0xffffff { chart.swatches[key+1]=color }
+                }
+                // Alternate narrow strips without consuming their only pixel as a gutter.
+                let thin=o.mode==2 && strip<4 && chart.tiles.len()%2==1
+                let vary=(!grouped || child==0) && o.contrast && smooth(o.mode) && !tree.diff && o.soft && o.scheme.is_empty() &&
+                    o.colors && !tree.dirs[dir].items[j].space && r.w>=4 && r.h>=4 && j%2==1
+                let fill=if !thin && vary { color-((color&0xf8f8f8)>>3) }
+                    else if !thin { color } else if (color & 0xc0c0c0)==0 { color+0x303030 }
+                    else { ((color & 0xfcfcfc)>>2)*3 }
+                paint(mut chart, r, s, fill)
                 chart.tiles.push(Tile { rect: r, dir, index: j })
             }
         }
@@ -139,11 +235,16 @@ fn layout(mut chart: Chart, tree: Tree, dir: u64, bounds: Rect, surface: Surface
 }
 
 fn render(tree: Tree, dir: u64, width: i32, height: i32, o: Options) -> Chart {
-    let chart = Chart { pixels: Vec.filled<u32>(width.to_u64() * height.to_u64(), 0x111b28), width }
+    let seam=if !smooth(o.mode) {0x111b28u32} else if o.soft && o.scheme.is_empty() && !tree.diff {
+        if o.contrast {0x697f91} else {0xeaf0f5}
+    } else {0x334354}
+    let chart = Chart { pixels: Vec.filled<u32>(width.to_u64() * height.to_u64(),seam), width }
+    if o.grouping!=0 && !tree.diff { chart.legend=groups(false,o.soft) }
     chart.colors = palette(scheme(o)) ?? Map.new<str, u32>()
+    if o.colors && !o.scheme.is_empty() && !tree.diff && o.grouping!=3 { chart.swatches=Vec.filled<u32>(12,0x1000000) }
     if !tree.dirs.is_empty() {
-        let strength = if o.mode == 2 { 0.0 } else { o.height.to_f64() / 100.0 }
-        layout(mut chart, tree, dir, Rect { x: 0, y: 0, w: width, h: height }, Surface { strength }, 0, o)
+        let strength = if smooth(o.mode) { 0.0 } else { o.height.to_f64() / 100.0 }
+        layout(mut chart, tree, dir, Rect { x: 0, y: 0, w: width, h: height }, Surface { strength }, 0, o, 0)
     }
     chart
 }
